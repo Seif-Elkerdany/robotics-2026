@@ -4,8 +4,8 @@ import { Html, Line, OrbitControls, RoundedBox } from '@react-three/drei'
 import URDFLoader from 'urdf-loader'
 import * as THREE from 'three'
 import { Box, Crosshair, Expand, Focus, Layers3, RotateCcw } from 'lucide-react'
-import { A4_PAPER, PAPER_CONTACT_COLORS, PaperContactReadout, PaperSurface, paperContact } from './paper'
-import { JOINT_NAMES, useStation, type Snapshot, type Telemetry, type Vec3 } from './state'
+import { PAPER_CONTACT_COLORS, PaperContactReadout, PaperSurface, paperContact, paperPlacement } from './paper'
+import { JOINT_NAMES, useStation, type PaperPlacement, type Snapshot, type Telemetry, type Vec3 } from './state'
 import { Button, Select } from './ui'
 
 const orange = new THREE.MeshStandardMaterial({ color: '#f46826', metalness: 0.08, roughness: 0.42 })
@@ -13,6 +13,9 @@ const dark = new THREE.MeshStandardMaterial({ color: '#282b2e', metalness: 0.24,
 const black = new THREE.MeshStandardMaterial({ color: '#141719', metalness: 0.14, roughness: 0.52 })
 const metal = new THREE.MeshStandardMaterial({ color: '#aeb4bd', metalness: 0.68, roughness: 0.28 })
 const pen = new THREE.MeshStandardMaterial({ color: '#a2afd0', metalness: 0.23, roughness: 0.36 })
+const markerWhite = new THREE.MeshStandardMaterial({ color: '#f3efdf', roughness: 0.38 })
+const markerBlue = new THREE.MeshStandardMaterial({ color: '#103fb1', roughness: 0.3 })
+const markerInk = new THREE.MeshStandardMaterial({ color: '#102761', roughness: 0.65 })
 const pivot = new THREE.MeshStandardMaterial({ color: '#d64a19', roughness: 0.42 })
 const wireBlack = new THREE.MeshStandardMaterial({ color: '#1b1b1e', roughness: 0.6 })
 const wireBrown = new THREE.MeshStandardMaterial({ color: '#944824', roughness: 0.61 })
@@ -59,6 +62,63 @@ function Gear({ x, y }: { x: number; y: number }) {
   </group>
 }
 
+function MarkerGripper({ reach }: { reach: number }) {
+  const jaw = useMemo(() => {
+    const shape = new THREE.Shape()
+    shape.moveTo(1.15, -3.55)
+    shape.lineTo(1.7, -2.8)
+    shape.quadraticCurveTo(1.55, -1.45, 0.91, -0.6)
+    shape.quadraticCurveTo(0.61, 0, 0.65, 0.93)
+    shape.quadraticCurveTo(0.79, 1.22, 1.18, 1.07)
+    shape.quadraticCurveTo(1.95, 0.51, 2.06, -0.69)
+    shape.lineTo(2.28, -2.45)
+    shape.quadraticCurveTo(2.22, -3.27, 1.15, -3.55)
+    return shape
+  }, [])
+  const gearY = Math.max(1.7, reach - 4.55)
+  return <>
+    <Round args={[3.6, 3.0, 2.35]} at={[0, 1.03, 0]} material={orange} radius={0.53} />
+    <Round args={[3.4, Math.max(1.2, reach - 2.5), 1.2]}
+      at={[0, (reach - 2.5) / 2 + 0.65, -0.68]} material={black} radius={0.36} />
+    <Round args={[1.05, 1.45, 0.6]} at={[0.86, gearY - 0.4, -1.45]} material={markerBlue} radius={0.19} />
+    {[-1, 1].map(side => <group key={side}>
+      <Cylinder radius={0.29} height={0.15} at={[side * 1.63, 1.4, 0.98]} material={metal} lateral />
+      <Gear x={side * 1.16} y={gearY + side * 0.22} />
+      <mesh position={[0, reach, -0.47]} scale={[side, 1, 1]} material={black} castShadow receiveShadow>
+        <extrudeGeometry args={[jaw, { depth: 0.91, bevelEnabled: true, bevelSize: 0.08, bevelThickness: 0.08, bevelSegments: 2 }]} />
+      </mesh>
+      <group position={[side * 1.20, reach - 2.22, 0.57]} rotation={[0, 0, side * 0.12]}>
+        <Round args={[0.63, 3.5, 0.36]} at={[0, 0, 0]} material={orange} radius={0.15} />
+        {[-1.48, 1.48].map(y => <Cylinder key={y} radius={0.19} height={0.14} at={[0, y, 0.23]}
+          material={metal} lateral sides={16} />)}
+      </group>
+      <group position={[side * 0.73, reach - 2.14, 0.61]} rotation={[0, 0, -side * 0.23]}>
+        <Round args={[0.42, 2.35, 0.27]} at={[0, 0.05, 0]} material={orange} radius={0.1} />
+        <Cylinder radius={0.16} height={0.12} at={[0, -0.88, 0.17]} material={metal} lateral sides={16} />
+      </group>
+    </group>)}
+  </>
+}
+
+function MarkerBarrel({ length }: { length: number }) {
+  const top = 7
+  const collar = Math.min(2.7, length * 0.38)
+  const nib = Math.min(0.42, length * 0.16)
+  const barrelEnd = length - collar - nib
+  return <>
+    <Cylinder radius={0.62} height={top + barrelEnd} at={[0, (barrelEnd - top) / 2, 0]} material={markerWhite} />
+    <Cylinder radius={0.64} height={0.47} at={[0, -top - 0.15, 0]} material={markerBlue} />
+    <Cylinder radius={0.64} height={collar} at={[0, barrelEnd + collar / 2, 0]} material={markerBlue} />
+    {Array.from({ length: 14 }, (_, i) => <group key={i} rotation={[0, i * Math.PI / 7, 0]}>
+      <Round args={[0.10, collar * 0.78, 0.11]} at={[0, barrelEnd + collar * 0.56, 0.63]}
+        material={markerBlue} radius={0.035} />
+    </group>)}
+    <mesh position={[0, length - nib / 2, 0]} material={markerInk} castShadow>
+      <coneGeometry args={[0.30, nib, 24]} />
+    </mesh>
+  </>
+}
+
 function Wiring({ length, side }: { length: number; side: number }) {
   const curves = useMemo(() => [wireBlack, wireBrown, wireGold].map((material, i) => ({
     material,
@@ -83,6 +143,7 @@ const Rig = memo(function Rig({ source, stateRef, marks, overlay, debug }: {
   const base = useRef<THREE.Group>(null), shoulder = useRef<THREE.Group>(null)
   const upper = useRef<THREE.Group>(null), forearm = useRef<THREE.Group>(null)
   const roll = useRef<THREE.Group>(null), tool = useRef<THREE.Group>(null)
+  const markerBody = useRef<THREE.Group>(null)
   const marker = useRef<THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>(null)
   const paperMarker = useRef<THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>(null)
   const paperGuide = useRef<THREE.Mesh>(null)
@@ -95,6 +156,7 @@ const Rig = memo(function Rig({ source, stateRef, marks, overlay, debug }: {
   const linkX = useMemo(() => new THREE.Vector3(), [])
   const linkY = useMemo(() => new THREE.Vector3(), [])
   const linkZ = useMemo(() => new THREE.Vector3(), [])
+  const grip = useMemo(() => new THREE.Vector3(), [])
   const state = stateRef.current
   const telemetry = overlay || state.model
   const verify = new URLSearchParams(location.search).get('verify') === '1'
@@ -102,6 +164,7 @@ const Rig = memo(function Rig({ source, stateRef, marks, overlay, debug }: {
   const upperLength = Math.max(0.1, lengths[1].distanceTo(lengths[0]))
   const foreLength = Math.max(0.1, lengths[3].distanceTo(lengths[1]))
   const toolLength = Math.max(0.1, lengths[3].distanceTo(new THREE.Vector3(...telemetry.tcp)))
+  const markerLength = Math.abs(state.configuration.pen_d_cm ?? 0)
 
   function orient(group: THREE.Group, start: THREE.Vector3, end: THREE.Vector3, transverse: THREE.Vector3) {
     linkY.subVectors(end, start).normalize()
@@ -145,22 +208,39 @@ const Rig = memo(function Rig({ source, stateRef, marks, overlay, debug }: {
     secondary.copy(zAxis).applyQuaternion(orientation)
     const rollStart = positions[2].copy(w).lerp(e, 0.16)
     orient(roll.current, rollStart, w, secondary)
-    robot.links.tcp.getWorldQuaternion(orientation)
-    secondary.copy(zAxis).applyQuaternion(orientation)
-    orient(tool.current, flange, tip, secondary)
+    const mount = robot.links.pen_mount
+    if (mount && markerBody.current) {
+      mount.getWorldPosition(grip)
+      robot.links.wrist_tilt_frame.getWorldQuaternion(orientation)
+      secondary.copy(yAxis).negate().applyQuaternion(orientation)
+      const forward = positions[2].copy(xAxis).applyQuaternion(orientation).add(flange)
+      orient(tool.current, flange, forward, secondary)
+      mount.getWorldQuaternion(orientation)
+      secondary.copy(xAxis).applyQuaternion(orientation)
+      orient(markerBody.current, grip, tip, secondary)
+      if (verify && debug.current) {
+        const apex = markerBody.current.localToWorld(positions[2].set(0, markerLength, 0))
+        debug.current.dataset.markerTip = JSON.stringify([apex.x, -apex.z, apex.y])
+      }
+    } else {
+      robot.links.tcp.getWorldQuaternion(orientation)
+      secondary.copy(zAxis).applyQuaternion(orientation)
+      orient(tool.current, flange, tip, secondary)
+    }
     marker.current.position.copy(tip)
     const tcp: Vec3 = [tip.x, -tip.z, tip.y]
-    const { status, gap } = paperContact(tcp)
+    const paper = paperPlacement(stateRef.current.configuration)
+    const { status, gap } = paperContact(tcp, paper)
     const color = PAPER_CONTACT_COLORS[marks.paper ? status : 'outside']
     marker.current.material.color.set(color)
     if (paperMarker.current) {
       paperMarker.current.visible = marks.paper && status !== 'outside'
-      paperMarker.current.position.set(tip.x, A4_PAPER.z + 0.025, tip.z)
+      paperMarker.current.position.set(tip.x, paper.z_cm + 0.025, tip.z)
       paperMarker.current.material.color.set(color)
     }
     if (paperGuide.current) {
       paperGuide.current.visible = marks.paper && status === 'above'
-      paperGuide.current.position.set(tip.x, A4_PAPER.z + gap / 2, tip.z)
+      paperGuide.current.position.set(tip.x, paper.z_cm + gap / 2, tip.z)
       paperGuide.current.scale.y = gap
     }
     debug.current?.setAttribute('data-tcp', tcp.map(value => value.toFixed(4)).join(','))
@@ -209,7 +289,10 @@ const Rig = memo(function Rig({ source, stateRef, marks, overlay, debug }: {
       <Cylinder radius={1.46} height={1.54} at={[0, 0.76, 0]} material={orange} />
       <Round args={[2.2, 1.25, 2.4]} at={[0, 1.42, 0]} material={orange} radius={0.46} />
     </group>
-    <group ref={tool}>
+    {markerLength > 0 ? <>
+      <group ref={tool}><MarkerGripper reach={state.configuration.tool_length_cm} /></group>
+      <group ref={markerBody}><MarkerBarrel length={markerLength} /></group>
+    </> : <group ref={tool}>
       <Cylinder radius={1.35} height={2.9} at={[0, 0, 0]} material={orange} lateral />
       <Cylinder radius={0.98} height={0.25} at={[0, 0, 1.51]} material={black} lateral />
       <Cylinder radius={0.22} height={0.15} at={[0, 0, 1.68]} material={metal} lateral />
@@ -227,7 +310,7 @@ const Rig = memo(function Rig({ source, stateRef, marks, overlay, debug }: {
         at={[0, (penStart + toolLength - 0.75) / 2, 0]} material={pen} sides={24} />
       <Cylinder radius={0.49} height={1.24} at={[0, penStart + 0.52, 0]} material={black} sides={24} />
       <mesh position={[0, toolLength - 0.42, 0]} material={metal} castShadow><coneGeometry args={[0.41, 0.84, 20]} /></mesh>
-    </group>
+    </group>}
     <mesh ref={marker}><sphereGeometry args={[0.23, 14, 14]} /><meshBasicMaterial color="#ff8c4d" /></mesh>
     {marks.paper && <>
       <mesh ref={paperMarker} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
@@ -292,19 +375,23 @@ function PathDirection({ points }: { points: [number, number, number][] }) {
 }
 
 const views = [['perspective', 'Perspective'], ['front', 'Front'], ['side', 'Side'], ['top', 'Top']] as const
-function Camera({ view, reset }: { view: string; reset: number }) {
+function Camera({ view, reset, upright, paper }: { view: string; reset: number; upright: boolean; paper: PaperPlacement }) {
   const { camera } = useThree()
   const controls = useRef<React.ComponentRef<typeof OrbitControls>>(null)
+  const { x_cm, y_cm, z_cm } = paper
   useEffect(() => {
     const position: Record<string, [number, number, number]> = {
-      perspective: [50, 38, 57], front: [69, 23, 0], side: [14, 23, 72],
-      top: [A4_PAPER.centerX, 63, -A4_PAPER.centerY + 0.01],
+      perspective: upright ? [58, 51, 80] : [54, 41, 62],
+      front: upright ? [96, 32, 0] : [74, 25, 0],
+      side: upright ? [10, 32, 96] : [14, 25, 78],
+      top: [x_cm, z_cm + (upright ? 88 : 63), -y_cm + 0.01],
     }
     camera.position.set(...position[view])
-    if (view === 'top') controls.current?.target.set(A4_PAPER.centerX, A4_PAPER.z, -A4_PAPER.centerY)
-    else controls.current?.target.set(16, 9, 0)
+    if (view === 'top') controls.current?.target.set(x_cm, z_cm, -y_cm)
+    else if (upright) controls.current?.target.set(6, 24, 0)
+    else controls.current?.target.set(16, 11.5, 0)
     controls.current?.update()
-  }, [camera, view, reset])
+  }, [camera, view, reset, upright, x_cm, y_cm, z_cm])
   return <OrbitControls ref={controls} enableDamping dampingFactor={0.09} minDistance={17} maxDistance={140} />
 }
 
@@ -335,6 +422,10 @@ export function Viewport() {
   const planned = useMemo(() => state.planned.map(toWorld), [state.planned])
   const executed = useMemo(() => state.executed.map(toWorld), [state.executed])
   const pose = state.preview || state.model
+  const paper = paperPlacement(state.configuration)
+  const upright = state.preview?.kind === 'calibration'
+  const previewLabel = upright ? 'Upright calibration preview' : state.preview?.kind === 'paper'
+    ? 'Paper center preview' : 'Waypoint preview'
   const overlay = marks.axes || marks.rotationAxes || marks.labels || marks.dimensions ? pose : null
   return <section className="panel viewport" ref={container}>
     <header className="panel-header view-header">
@@ -363,9 +454,9 @@ export function Viewport() {
           <planeGeometry args={[200, 200]} /><meshStandardMaterial color="#25282b" roughness={0.95} />
         </mesh>
         <gridHelper args={[120, 30, '#62646a', '#3b3e42']} position={[0, -0.04, 0]} />
-        {marks.paper && <PaperSurface />}
+        {marks.paper && <PaperSurface paper={paper} />}
         <group rotation={[-Math.PI / 2, 0, 0]} position={[-8, 0.03, 7]}><axesHelper args={[4.2]} /></group>
-        <Camera view={view} reset={reset} />
+        <Camera view={view} reset={reset} upright={upright} paper={paper} />
         <RefreshPose angles={pose.theta} />
         <Rig source={source} stateRef={stateRef} marks={marks} overlay={overlay} debug={debug} />
         {marks.path && planned.length > 1 && <>
@@ -382,7 +473,7 @@ export function Viewport() {
           </Html>}
         </group>)}
       </Canvas> : <div className="canvas-fallback">{webgl ? 'Loading articulated model…' : 'WebGL 2 is unavailable. Telemetry and controls are still accessible.'}</div>}
-      <div className="viewport-top"><span className="view-badge"><span className="orange-dot" />{state.preview ? 'Waypoint preview' : state.state_kind === 'simulated' ? 'Simulated pose' : 'Commanded estimate'}</span></div>
+      <div className="viewport-top"><span className="view-badge"><span className="orange-dot" />{state.preview ? previewLabel : state.state_kind === 'simulated' ? 'Simulated pose' : 'Commanded estimate'}</span></div>
       {options && <div className="display-menu">{Object.entries(marks).map(([key, value]) =>
         <label key={key}><input type="checkbox" checked={value} onChange={event => setMarks(m => ({ ...m, [key]: event.target.checked }))} />
           {{ axes: 'Joint frames', rotationAxes: 'Rotation axes', labels: 'Joint and waypoint labels', dimensions: 'Dimensions',
@@ -392,7 +483,7 @@ export function Viewport() {
     </div>
     <div className="viewport-bottom">
       <span><Crosshair size={13} /> X forward · Y left · Z up</span>
-      {marks.paper ? <PaperContactReadout tcp={pose.tcp} estimated={state.mode === 'hardware'} />
+      {marks.paper ? <PaperContactReadout tcp={pose.tcp} paper={paper} estimated={state.mode === 'hardware' && !state.preview} />
         : <span><Focus size={13} /> TCP in cm</span>}
     </div>
   </section>

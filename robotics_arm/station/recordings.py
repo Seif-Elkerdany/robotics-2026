@@ -95,7 +95,7 @@ def plan_trajectory(model, start, waypoints, mode, rate, physical=False):
             targets = []
             seed = prior
             for fraction in np.linspace(0, 1, count + 1)[1:-1]:
-                direction = (1 - fraction) * from_tip[:3, 0] + fraction * to_tip[:3, 0]
+                direction = (1 - fraction) * model.pen_direction(from_tip) + fraction * model.pen_direction(to_tip)
                 direction /= np.linalg.norm(direction)
                 seed = model.inverse(start_xyz + fraction * (end_xyz - start_xyz), seed, direction)
                 targets.append(seed)

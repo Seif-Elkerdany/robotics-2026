@@ -42,6 +42,9 @@ def parameters(geometry):
         raise ValueError("DH distances must be finite")
     if values[1, 0] <= 0 or tool_length < 0:
         raise ValueError("DH shoulder length must be positive and tool_length_cm must be nonnegative")
+    d = table.get("pen_d_cm")
+    if d is not None and (not np.isfinite(d) or d >= 0):
+        raise ValueError("The fixed marker row requires a finite negative pen_d_cm")
     if np.hypot(values[2, 0] + values[3, 0], values[3, 2]) == 0:
         raise ValueError("DH elbow and wrist rows must define a nonzero forearm length")
     return values, tool_length
@@ -70,9 +73,23 @@ def standard_transform(a, alpha_deg, d, theta_deg):
     return transform
 
 
-def tip_transforms(rows, joint_angles, tool_length, pen_offset):
+def tool_mount_transform(length, offset, pen_d):
+    """Place the marker grip on the gripper and align its Z axis with the marker."""
+    if pen_d is None:
+        return standard_transform(length, 0, 0, offset)
+    return standard_transform(length, 0, 0, 0) @ standard_transform(0, 90, 0, offset)
+
+
+def tool_transform(length, offset, pen_d):
+    mount = tool_mount_transform(length, offset, pen_d)
+    if pen_d is None:
+        return mount
+    return mount @ standard_transform(0, 0, pen_d, 0)
+
+
+def tip_transforms(rows, joint_angles, tool_length, pen_offset, pen_d=None):
     """Multiply all five DH transforms and the fixed tool transform per pose."""
     chain = np.eye(4)
     for (a, alpha, d), theta in zip(rows, joint_angles.T):
         chain = chain @ standard_transform(a, alpha, d, theta)
-    return chain @ standard_transform(tool_length, 0, 0, pen_offset)
+    return chain @ tool_transform(tool_length, pen_offset, pen_d)

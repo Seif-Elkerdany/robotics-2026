@@ -60,8 +60,11 @@ FastAPI. Set `STATION_API` in that terminal to change the backend URL.
 Each row shows the standard DH values and the live kinematic angle. The servo
 mapping is `theta = (servo − zero) × direction + offset`. Angles use degrees
 and distances use centimeters. A joint's allowed servo range intersects the
-DH angle limits with the calibrated servo limits. Hardware operation also
-applies the firmware's limits. Home values are servo coordinates.
+DH angle limits with the calibrated servo limits in Arduino mode. The
+updated firmware and station default to the full 0°–180° command range.
+The station expands saved configurations that used the old default ranges.
+Custom calibration limits can still be set in Arduino mode. The motion
+checker applies model clearance checks. Home values are servo coordinates.
 
 Edit the rows and use **Apply changes** to update the viewport and the forward
 and inverse models. **Save** applies the draft and stores a local snapshot.
@@ -81,8 +84,15 @@ The **Transform matrices** panel offers the per-row matrix, the cumulative
 matrix through a selected joint, and the final TCP transform. See the
 [drawing guide](DRAWING.md#frames-and-transforms) for the matrix order and
 servo mapping. The **TCP floor** sets the minimum modeled tip height for
-motion validation. The project baseline gives −0.51 cm with the current
-geometry. The A4 overlay is fixed at Z = 0 cm.
+motion validation. The marker baseline uses −0.08 cm. **A4 paper placement**
+sets the displayed sheet and contact readout independently.
+
+Choose **Reset upright** in **DH Configuration** to display the straight-arm
+calibration reference with the marker tip pointing up. In simulation, the
+preview follows the active DH values as you apply edits. Choose **Exit upright
+preview** to return to the working pose. With the baseline marker mount,
+the reference requires elbow 15° and wrist pitch 180°. Arduino mode
+requires the updated sketch and checks the motion path before moving.
 
 ## Teach & Repeat
 
@@ -91,6 +101,11 @@ servo positions. Set the jog step and speed beside the control buttons. Hold a
 key or keycap to jog repeatedly and release it to end jogging. An accepted
 short increment can finish after release. Focus loss or an inactive page
 requests a stop if jogging. Motion keys are disabled while editing a field.
+
+The station's **0–270° command scale** maps the sliders across the existing
+servo PWM endpoints. It does not measure shaft travel. Existing DH and
+recorded poses use the original calibration coordinates. Arduino mode
+selects the extended command scale with `Q 270` when the board supports it.
 
 | Keys | Motion |
 |---|---|
@@ -109,6 +124,11 @@ request. The viewport supports orbit, pan, zoom, camera presets, frames, axes,
 dimensions, trajectory overlays, and fullscreen.
 
 Record the current pose, then edit its name, servo angles, speed, or dwell.
+Choose **TCP position** in **Edit coordinates** to enter an X, Y, and Z
+target in centimeters. The station solves the joint angles for the edited
+waypoint. To draw a horizontal square, use one Z value, equal sides in X and
+Y, and **Cartesian linear** interpolation. Draw the closing edge by repeating
+the first corner.
 Drag a row or use its order controls to reorder it. Preview changes the
 viewport and telemetry while the commanded pose stays in place. Use the saved
 trajectory library or import and export JSON to keep recordings.
@@ -123,20 +143,27 @@ restart, loop, previous/next, playback rate, and per-waypoint dwell are availabl
 
 ## Simulate contact with A4 paper
 
-The landscape sheet measures 29.7 cm across Y and 21 cm along X. Its top
-surface is at Z = 0 and its center is at (20.8, 0) cm in front of the base.
-The edges are X = 10.3 to 31.3 cm and Y = −14.85 to +14.85 cm. Choose **Top**
-in **Camera view** to center the sheet, or **Side** to inspect the gap. Toggle
-the sheet from **Viewport display → A4 paper**.
+The landscape sheet measures 29.7 cm across Y and 21 cm along X. The marker
+baseline places its center 23 cm forward, 8 cm to the robot's right and
+10 cm above the base surface. This is a modeled starting position for a
+horizontal raised drawing surface. Enter measured coordinates under
+**DH Configuration → A4 paper placement**. Use **Save configuration** to
+keep them between sessions and **Preview paper center** to check vertical
+marker contact and a 1 cm lift under the active mode's angle limits. The preview
+does not send motion commands. Choose **Top** in **Camera view** to center
+the sheet, or toggle it under **Viewport display → A4 paper**.
 
 | Readout | Condition | Viewport |
 |---|---|---|
 | Above paper | Tip is over the sheet and more than 1 mm above it | Blue marker and vertical guide |
-| Touching paper | Tip is over the sheet and within ±1 mm of Z = 0 | Green marker |
+| Touching paper | Tip is over the sheet and within ±1 mm of the configured surface | Green marker |
 | Below paper | Tip is over the sheet and more than 1 mm below it | Red marker |
 | Outside sheet | X or Y is outside the sheet edges | Footprint marker hidden |
 
-Try the four states with the original DH configuration in **Simulation**.
+The following four examples use a temporary ground-level sheet in
+**Simulation**. Set its center to X = 20.8, Y = 0 and its surface to Z = 0.
+Temporarily apply a TCP floor of −0.25 cm for **Below paper** and choose
+**Restore original** after the simulation check.
 
 1. In **Teach & Repeat**, choose **Record waypoint** to make a temporary
    waypoint. Open its edit dialog and enter one set of angles below in joint
@@ -146,17 +173,17 @@ Try the four states with the original DH configuration in **Simulation**.
 
 | State | Base yaw | Shoulder | Elbow | Wrist roll | Wrist pitch | Tip Z (cm) |
 |---|---:|---:|---:|---:|---:|---:|
-| Above paper | 90 | 125.992 | 109.529 | 90 | 43.537 | 2.00 |
-| Touching paper | 90 | 121.203 | 113.008 | 90 | 51.805 | 0.00 |
-| Below paper | 90 | 120.392 | 113.409 | 90 | 53.018 | −0.30 |
-| Outside sheet | 90 | 135 | 90 | 90 | 90 | 25.56 |
+| Above paper | 90 | 130.266 | 138.681 | 90 | 91.415 | 2.00 |
+| Touching paper | 90 | 121.173 | 139.704 | 90 | 101.531 | 0.00 |
+| Below paper | 90 | 120.209 | 139.712 | 90 | 102.503 | −0.20 |
+| Outside sheet | 135 | 135 | 90 | 90 | 90 | 17.56 |
 
 The readout checks the modeled tip position against the sheet bounds and
 surface. It displays the waypoint pose during preview and uses a commanded
 estimate in Arduino mode. Contact force requires a physical sensor. The
 station's motion checks use the configured TCP floor and arm geometry.
-To change the displayed paper position, edit `A4_PAPER` in
-[paper.tsx](../station/web/src/paper.tsx) and rebuild the frontend.
+The paper-center preview checks local marker reach. Check approach paths,
+platform clearances, and physical TCP calibration before drawing.
 
 ## Arduino connection and safety
 

@@ -135,7 +135,10 @@ ba   90.0 sh  120.0 el  108.0 tw   90.0 ti   48.0 gr   90.0 | on 111110 | step 1
 
 The angles are what the script **commanded**. The servos can't report their real position, so if a joint is pushed or slips, the display won't know.
 
-## Joint limits
+## Previously tested joint limits
+
+The updated firmware accepts 0°–180° servo commands. The values below
+record the previously tested range and known cable clearances.
 
 | Joint | Range (deg) | Why |
 |---|---|---|

@@ -37,14 +37,15 @@
         "a_cm": 0.0,
         "alpha_deg": 0,
         "d_cm": 0.0,
-        "_measure": "Frame 5 starts at the tilt pivot for this model. If relocating it, set a along its x axis and d along the tilt axis, then measure tool_length_cm from the new frame origin."
+        "_measure": "Frame 5 starts at the tilt pivot. Measure tool_length_cm along frame 5 X from the wrist to the marker grip."
       }
     ],
-    "tool_length_cm": 17.5,
-    "_tool": "Frame 5 to pen tip along the pen axis, measured as 10.5 cm to the grip plus 7 cm to the tip."
+    "tool_length_cm": 10.5,
+    "pen_d_cm": -8.0,
+    "_tool": "Wrist pivot to marker grip along the gripper: 10.5 cm starting estimate. The fixed marker row is (a, alpha, d, theta) = (0, 0, pen_d_cm, 0), in the aligned grip frame."
   },
   "pen_offset_deg": 0.0,
-  "_pen_offset": "angle of the pen relative to the gripper axis (0 = glued straight in line). Positive = tip bent toward 'up' when the gripper points forward",
+  "_pen_offset": "Marker angular correction in degrees from the perpendicular mount.",
   "shoulder_up_deg": 150.0,
   "_shoulder_up": "shoulder servo angle where the lower segment is vertical (photo estimate)",
   "elbow_inline_deg": 15.0,
@@ -56,27 +57,27 @@
   "twist_deg": 90.0,
   "gripper_deg": 90.0,
   "_gripper": "gripper is glued and stays OFF; this is only the value sent in A commands (must equal the board's stored value)",
-  "pen_angle_deg": 170.0,
+  "pen_angle_deg": 180.0,
   "_pen_angle": "pen direction from vertical-up: 180 = straight down; 170 = tip 10 deg forward (away from base)",
   "press_cm": 0.05,
   "lift_cm": 1.0,
   "_press_lift": "pen-down target is press_cm below the paper; pen-up is lift_cm above it",
   "limits": {
     "base": [
-      55,
-      135
+      0,
+      180
     ],
     "shoulder": [
-      120,
-      150
+      0,
+      180
     ],
     "elbow": [
-      60,
-      140
+      0,
+      180
     ],
     "tilt": [
-      30,
-      135
+      0,
+      180
     ]
   }
 }

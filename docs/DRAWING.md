@@ -10,15 +10,15 @@ The arm uses **standard Denavit–Hartenberg (DH)** transforms. Each joint contr
 
 ```text
 A_i = Rz(theta_i) · Tz(d_i) · Tx(a_i) · Rx(alpha_i)
-T_base_tcp = A_1 @ A_2 @ A_3 @ A_4 @ A_5 @ T_pen
+T_base_tcp = A_1 @ A_2 @ A_3 @ A_4 @ A_5 @ T_grip @ A_6
 theta_i = (servo_i − zero_i) × direction_i + offset_i
 ```
 
-`a_i` is the signed common-normal distance along the row's X axis. `d_i` is the signed displacement along the previous frame's Z axis. `alpha_i` is the twist about the row's X axis, and `theta_i` is the rotation about the previous frame's Z axis. The fixed tool transform rotates by the pen offset, then extends along the tool X axis. The TCP position is the translation column's first three entries. The pen direction is the first column of the rotation block.
+`a_i` is the signed common-normal distance along the row's X axis. `d_i` is the signed displacement along the previous frame's Z axis. `alpha_i` is the twist about the row's X axis, and `theta_i` is the rotation about the previous frame's Z axis. `T_grip` moves along the gripper and aligns the grip frame with the perpendicular marker. Row 6 is `A_6 = Tz(−8 cm)` in that frame. The TCP position is the translation column's first three entries, and the marker points along the negative Z column.
 
 ## DH table and pivot measurements
 
-Edit `dh.rows` in [arm_geometry.json](../config/arm_geometry.json). DH rows are numbered 1–5. Firmware commands use servo indices 0–4 for the same joints.
+Edit `dh.rows` in [arm_geometry.json](../config/arm_geometry.json) for the five driven rows. Firmware commands use servo indices 0–4 for those joints. Edit `dh.pen_d_cm` for the fixed marker row.
 
 | DH row | `a_cm` | `alpha_deg` | `d_cm` | Where to measure |
 |---|---:|---:|---:|---|
@@ -27,8 +27,9 @@ Edit `dh.rows` in [arm_geometry.json](../config/arm_geometry.json). DH rows are 
 | 3 Elbow pitch | 0 | 90 | 0 | Common normal to the wrist-roll axis for `a`, and offset along the elbow axis for `d`. Both start at zero. |
 | 4 Wrist roll | 0 | −90 | 12.5 | Common normal to the wrist-pitch axis for `a`, and span along the wrist-roll axis for `d`. The starting span uses 9 cm plus 3.5 cm from elbow to tilt. |
 | 5 Wrist pitch | 0 | 0 | 0 | Frame 5 is at the tilt pivot. If you relocate it, remeasure row 5 and the tool length from the new origin. |
+| 6 Marker tip (fixed, θ = 0°) | 0 | 0 | −8 | Measure from the grip center to the exposed tip along the marker. Its direction is negative Z in the aligned grip frame. |
 
-The handwritten sketch supplied the row notation and joint sequence. The running table puts the base height in row 1's `d_cm`, the upper link in row 2's `a_cm`, and the forearm span in row 4's `d_cm`. The pen uses a separate tool transform. `dh.tool_length_cm` is **17.5 cm**, from 10.5 cm pivot-to-grip plus 7 cm grip-to-tip. Use the installed pivot axes and pen when remeasuring the arm.
+`dh.tool_length_cm` is the estimated **10.5 cm** from the wrist pivot to the marker grip. `pen_offset_deg` is an angular correction from the perpendicular mounting position. In the station, set **Wrist to grip** and the fixed row's **d** field. Older saved configurations without `pen_d_cm` load with their inline tool. **Restore original** loads the perpendicular marker baseline.
 
 | Joint | Servo reference (°) | Direction | DH offset (°) | Baseline reference key |
 |---|---:|---:|---:|---|
@@ -58,7 +59,7 @@ From the repository root, run the Windows commands below. With `--dry`, the scri
 | `rect` or `rectangle` | `WIDTH HEIGHT` | Width along Y, height along X |
 | `polygon` | `SIDES RADIUS` | Regular polygon with at least three sides, using the center-to-vertex radius |
 
-Use positive sizes and integer polygon side counts. Supply either one positional shape or repeated `--shape SHAPE DX DY PARAMS` options. Individual `DX DY` offsets are added to the whole plan's `--offset DX DY`. `--center BASE SHOULDER ELBOW TILT` specifies the servo pose that establishes the drawing origin and pen angle. The default `90 120 113.5 53.5` puts the modeled tip near `(20.81, 0, −0.43)` cm with a 165° pen angle. The CLI uses the Z of this reference pose as its drawing plane. The simulator's visible A4 plane is at Z = 0.
+Use positive sizes and integer polygon side counts. Supply either one positional shape or repeated `--shape SHAPE DX DY PARAMS` options. Individual `DX DY` offsets are added to the whole plan's `--offset DX DY`. `--center BASE SHOULDER ELBOW TILT` specifies the servo pose that establishes the drawing origin and pen angle. With the new marker, the historical default `90 120 113.5 53.5` now puts the modeled tip at about `(11.27, 0, 4.26)` cm. The dry-run examples use that raised reference plane. Measure a new physical contact pose before live drawing.
 
 ## How a plan reaches the arm
 

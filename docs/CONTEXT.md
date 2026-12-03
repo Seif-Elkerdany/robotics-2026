@@ -63,6 +63,11 @@ Notes:
 
 ## Limits and why
 
+The table records the earlier tested bounds and physical issues. The
+updated firmware accepts 0°–180° servo commands. Confirm mechanical
+clearance and cable slack before commanding positions beyond the tested
+range.
+
 | Limit | Value | Reason |
 |---|---|---|
 | base right | 55 | at 45 the wires went tight |
@@ -95,7 +100,8 @@ The real breaking point was never reached. Loads at known poses: HOME = 70 / 94 
 | base axis -> shoulder pivot, horizontal (d0) | 0 cm | assumed |
 | shoulder pivot -> elbow pivot (L1) | **13 cm** | measured ("shoulder") |
 | elbow pivot -> wrist-tilt pivot (L2) | **12.5 cm** | measured ("elbow" 9 + "wrist" 3.5) |
-| wrist-tilt pivot -> pen tip (L3) | **17.5 cm** | measured: wrist joint -> pen grip 10.5 + grip -> tip 7. Pen 14 cm long, glued in line |
+| wrist-tilt pivot to marker grip | **10.5 cm** | retained estimate for the grip's reach |
+| marker grip to tip | **8 cm** | fixed row 6, signed −8 cm on the grip frame's Z axis |
 | shoulder vertical | servo 150 | photo |
 | forearm in line with lower segment | elbow servo 15 | from the photo pose |
 | gripper in line with forearm | tilt servo 90 | photo |
@@ -130,10 +136,10 @@ transforms and the fixed pen transform in NumPy. The inverse solver uses the
 same DH distances to solve for the joints with wrist twist fixed. It rejects
 points outside the workspace or joint limits.
 
-At the original drawing reference pose `90 / 120 / 113.5 / 53.5` the
-model puts the pen tip **0.43 cm below** the modeled ground and **20.81 cm**
-in front of the base, at 15° from vertical down. These are model outputs.
-The physical tests found the following discrepancies.
+The old inline-tool model placed its tip 0.43 cm below ground and 20.81 cm
+forward at `90 / 120 / 113.5 / 53.5`. The perpendicular marker now places
+the tip 4.26 cm above ground at that pose. The earlier physical tests found
+the following discrepancies with the inline-tool model.
 - a model "lift the pen 1 cm" move made the pen **press harder**, so something is still off for vertical motion (a sign, or the shoulder/elbow reference angles);
 - a 25 deg base sweep drew a line the user measured at 3-4 cm, while 20.8 cm out predicts ~9 cm.
 

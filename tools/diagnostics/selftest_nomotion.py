@@ -1,4 +1,4 @@
-"""Firmware self-test that never moves a servo: never sends E, and every A/J must be refused.
+"""Firmware self-test that moves no servo: invalid E commands and motion probes must be refused.
 Usage: venv\\Scripts\\python.exe -m tools.diagnostics.selftest_nomotion [COM5]"""
 import sys
 import time
@@ -18,10 +18,14 @@ CASES = [
     ("V 0", "ERR args"),
     ("V 200", "ERR args"),
     ("V 45", "OK"),
-    ("Q", "ERR unknown"),
+    ("H", "ERR unknown"),
     ("hello", "ERR unknown"),
     ("E 9", "ERR args"),
-    ("E 1 100", "ERR range shoulder"),             # out of range: refused before anything turns on
+    ("E 1 181", "ERR range shoulder"),             # refused before anything turns on
+    ("Q 270", "OK scale 270"),
+    ("P", "POS 135.00 202.50 135.00 135.00 135.00 135.00 EN 000000"),
+    ("E 1 271", "ERR range shoulder 0..270"),
+    ("Q 180", "OK scale 180"),
     ("X", "OK"),
     ("p", "POS 90.0 135.0 90.0 90.0 90.0 90.0 EN 000000"),  # lowercase accepted
     ("A " + "1" * 80, "ERR too_long"),

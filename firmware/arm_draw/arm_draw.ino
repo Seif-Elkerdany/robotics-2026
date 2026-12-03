@@ -47,11 +47,11 @@ const int     PULSE_MAX[N] = {2500, 2500, 2500, 2400, 2400, 2400}; // us at 180 
 // in line (checked on a photo). The arm holds this pose by itself. Place it near here by hand
 // before E so the switch-on jumps are small.
 const float   HOME[N]      = {90, 135, 90, 90, 90, 90};
-// Limits. The wires are short: shoulder 150 + elbow 163 is the fully straight, vertical arm, so
-// elbow stops well short of that. Shoulder below ~110 pulled a servo plug out (2026-12-02 test),
-// so it stops at 120 until the wires get more slack.
-const float   MIN_A[N]     = {55, 120, 60, 45, 30, 60};   // base: wires tight at 45 (right); elbow < 60 heads to the straight arm; tilt lowered for pen reach
-const float   MAX_A[N]     = {135, 150, 140, 135, 135, 120};
+// Command endpoints match the 0–180 degree pulse calibration.
+const float   MIN_A = 0;
+const float   MAX_A = 180;
+// Keep interpolation and the gravity model in the original calibrated coordinates.
+float commandScale = 1;
 
 // ---- Gravity model: the servos are too weak to hold the arm once it leans too far ----
 // Shoulder, elbow and wrist_pitch tilt in one vertical plane. Every pose, and every point along
@@ -239,9 +239,9 @@ int parseNumbers(float *out, int maxCount) {
 
 bool checkRange(const float *t) {
   for (uint8_t i = 0; i < N; i++) {
-    if (t[i] < MIN_A[i] || t[i] > MAX_A[i]) {
+    if (t[i] < MIN_A || t[i] > MAX_A) {
       Serial.print("ERR range "); Serial.print(NAME[i]);
-      Serial.print(' '); Serial.print(MIN_A[i], 0); Serial.print(".."); Serial.println(MAX_A[i], 0);
+      Serial.print(' '); Serial.print(MIN_A, 0); Serial.print(".."); Serial.println(MAX_A * commandScale, 0);
       return false;
     }
   }
@@ -265,10 +265,10 @@ void handle(char *s) {
         if (v[0] != (int)v[0] || v[0] < 0 || v[0] >= N) { Serial.println("ERR args"); return; }
         uint8_t i = v[0];
         if (en[i]) { Serial.println("OK"); return; }   // already holding: use J to move it
-        float deg = n == 2 ? v[1] : HOME[i];
-        if (deg < MIN_A[i] || deg > MAX_A[i]) {
+        float deg = n == 2 ? v[1] / commandScale : HOME[i];
+        if (deg < MIN_A || deg > MAX_A) {
           Serial.print("ERR range "); Serial.print(NAME[i]); Serial.print(' ');
-          Serial.print(MIN_A[i], 0); Serial.print(".."); Serial.println(MAX_A[i], 0);
+          Serial.print(MIN_A, 0); Serial.print(".."); Serial.println(MAX_A * commandScale, 0);
           return;
         }
         cur[i] = deg; en[i] = true; writeServo(i, deg);
@@ -293,9 +293,16 @@ void handle(char *s) {
     }
     case 'A': {
       if (n != N) { Serial.println("ERR args"); return; }
+      if (commandScale != 1) {
+        for (uint8_t i = 0; i < N; i++) v[i] /= commandScale;
+      }
       // A joint that is off (e.g. the gripper once a pen is glued to it) must keep its current angle.
-      for (uint8_t i = 0; i < N; i++)
-        if (!en[i] && v[i] != cur[i]) { Serial.print("ERR not_enabled "); Serial.println(NAME[i]); return; }
+      for (uint8_t i = 0; i < N; i++) {
+        if (!en[i]) {
+          if (fabs(v[i] - cur[i]) > 0.01f) { Serial.print("ERR not_enabled "); Serial.println(NAME[i]); return; }
+          v[i] = cur[i];
+        }
+      }
       if (!checkRange(v) || !checkLoad(v)) return;
       reportMove(moveTo(v));
       return;
@@ -305,13 +312,16 @@ void handle(char *s) {
       if (!en[(int)v[0]]) { Serial.println("ERR not_enabled"); return; }
       float t[N];
       memcpy(t, cur, sizeof(t));
-      t[(int)v[0]] = v[1];
+      t[(int)v[0]] = v[1] / commandScale;
       if (!checkRange(t) || !checkLoad(t)) return;
       reportMove(moveTo(t));
       return;
     }
     case 'T': {                               // estimated gravity load, for the current or a given pose
       if (n != 0 && n != N) { Serial.println("ERR args"); return; }
+      if (n == N && commandScale != 1) {
+        for (uint8_t i = 0; i < N; i++) v[i] /= commandScale;
+      }
       float load[3];
       gravityLoad(n == N ? v : cur, load);
       Serial.print("LOAD");
@@ -356,9 +366,20 @@ void handle(char *s) {
       Serial.println("OK");
       return;
     }
+    case 'Q': {
+      if (n != 1 || (v[0] != 180 && v[0] != 270)) { Serial.println("ERR args 180|270"); return; }
+      for (uint8_t i = 0; i < N; i++) {
+        if (en[i]) { Serial.println("ERR release first"); return; }
+      }
+      commandScale = v[0] / MAX_A;
+      Serial.println(commandScale == 1 ? "OK scale 180" : "OK scale 270");
+      return;
+    }
     case 'P': {
       Serial.print("POS");
-      for (uint8_t i = 0; i < N; i++) { Serial.print(' '); Serial.print(cur[i], 1); }
+      for (uint8_t i = 0; i < N; i++) {
+        Serial.print(' '); Serial.print(cur[i] * commandScale, commandScale == 1 ? 1 : 2);
+      }
       Serial.print(" EN ");
       for (uint8_t i = 0; i < N; i++) Serial.print(en[i] ? '1' : '0');
       Serial.print(" GUARD "); Serial.println(guard ? 1 : 0);

@@ -7,8 +7,10 @@ export type Joint = {
   zero: number; direction: 1 | -1; servo_min: number; servo_max: number
   joint_min: number; joint_max: number; home: number; velocity: number; acceleration: number
 }
+export type PaperPlacement = { x_cm: number; y_cm: number; z_cm: number }
 export type Configuration = {
-  version: 1; joints: Joint[]; tool_length_cm: number; pen_offset_deg: number; floor_cm: number
+  version: 1 | 2; joints: Joint[]; tool_length_cm: number; pen_offset_deg: number; pen_d_cm?: number | null; floor_cm: number
+  paper?: PaperPlacement | null
 }
 export type Telemetry = {
   theta: number[]; tcp: Vec3; direction: Vec3; pen_angle: number
@@ -28,9 +30,12 @@ export type Snapshot = {
   sequence: number; timestamp: string; mode: 'simulation' | 'hardware'; port: string | null
   connected: boolean; enabled: boolean; moving: boolean; jogging: boolean; phase: string
   servos: number[]; commanded: number[]; measured: null; state_kind: string
+  motion_bounds?: [number, number][]
+  tcp_waypoint_edit?: boolean
+  servo_command_scale?: number
   model: Telemetry; configuration: Configuration; configuration_id: string
   configuration_revision: number; settings: Settings; waypoints: Waypoint[]; recordings: Saved[]
-  selected: string | null; preview: Telemetry | null; active: number
+  selected: string | null; preview: (Telemetry & { kind?: 'calibration' | 'paper' }) | null; active: number
   planned: Vec3[]; executed: Vec3[]; playback_progress: number; estimated_seconds: number
   message: string; message_level: string
 }

@@ -51,7 +51,7 @@ def main():
     ap.add_argument("--dry", action="store_true", help="only compute and check, don't move")
     ap.add_argument("--center", nargs=4, type=float, metavar=("BASE", "SHOULDER", "ELBOW", "TILT"),
                     default=[90, 120, 113.5, 53.5],
-                    help="joint pose with the pen touching the paper centre (default: saved light-contact pose)")
+                    help="servo pose defining the drawing origin and pen angle (default: historical reference)")
     ap.add_argument("--offset", nargs=2, type=float, default=[0, 0], metavar=("DX", "DY"),
                     help="shift the whole drawing (cm): +DX away from the base, +DY to the left")
     ap.add_argument("--shape", dest="placements", action="append", nargs="+", metavar="VALUE",

@@ -3,7 +3,7 @@ import math
 
 NAMES = ["base", "shoulder", "elbow", "twist", "tilt", "gripper"]
 # Same limits as MIN_A / MAX_A in firmware/arm_draw/arm_draw.ino (keep in sync)
-LIMITS = [(55, 135), (120, 150), (60, 140), (45, 135), (30, 135), (60, 120)]
+LIMITS = [(0, 180)] * len(NAMES)
 TRAJ_MAX_STEP_DEG = 1.0          # trajectory sample spacing (largest joint change per sample)
 
 

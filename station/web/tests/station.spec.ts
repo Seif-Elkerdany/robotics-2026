@@ -80,6 +80,41 @@ test('edits DH values, keeps joint state across tabs, and captures both layouts'
   expect((await state(page)).servos).toEqual(prior.servos)
 })
 
+test('opens and exits the upright calibration reference', async ({ page }) => {
+  await open(page)
+  const prior = (await state(page)).servos
+  await page.getByRole('tab', { name: 'DH Configuration' }).click()
+  await page.getByRole('button', { name: 'Reset upright', exact: true }).click()
+  await expect(page.getByText('Upright calibration preview', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await state(page)).preview?.direction[2]).toBeCloseTo(1, 8)
+  await expect.poll(async () => {
+    const tcp = await page.getByTestId('robot-view').getAttribute('data-tcp')
+    return Number(tcp?.split(',')[2])
+  }).toBeCloseTo(46.5, 1)
+  await page.getByRole('button', { name: 'Exit upright preview', exact: true }).click()
+  await expect.poll(async () => (await state(page)).preview).toBeNull()
+  expect((await state(page)).servos).toEqual(prior)
+})
+
+test('positions the paper and previews vertical contact at its center', async ({ page }) => {
+  await open(page)
+  const before = await state(page)
+  await page.getByRole('tab', { name: 'DH Configuration' }).click()
+  const height = page.getByLabel('Paper surface Z', { exact: true })
+  await height.fill('11')
+  await height.press('Enter')
+  await page.getByRole('button', { name: 'Apply changes', exact: true }).click()
+  await expect.poll(async () => (await state(page)).configuration.paper?.z_cm).toBe(11)
+  await page.getByRole('button', { name: 'Preview paper center', exact: true }).click()
+  await expect(page.getByText('Paper center preview', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('paper-contact')).toHaveText('Touching paper')
+  await expect.poll(async () => (await state(page)).preview?.tcp[2]).toBeCloseTo(11, 8)
+  expect((await state(page)).servos).toEqual(before.servos)
+  await page.getByRole('button', { name: 'Exit paper preview', exact: true }).click()
+  await page.getByRole('button', { name: 'Restore original', exact: true }).click()
+  await expect.poll(async () => (await state(page)).configuration.paper?.z_cm).toBe(10)
+})
+
 test('records, previews, edits, stores, and plays a trajectory', async ({ page }) => {
   await open(page)
   await enable(page)
@@ -114,6 +149,27 @@ test('records, previews, edits, stores, and plays a trajectory', async ({ page }
   await expect.poll(async () => (await state(page)).enabled).toBe(false)
 })
 
+test('edits a waypoint in TCP coordinates without moving the arm', async ({ page }) => {
+  await open(page)
+  const prior = await state(page)
+  await page.getByRole('button', { name: 'Record waypoint' }).click()
+  const row = page.getByTestId('waypoint-row').last()
+  await expect(page.getByTestId('waypoint-row')).toHaveCount(prior.waypoints.length + 1)
+  await row.getByRole('button', { name: /^Edit / }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit waypoint' })
+  await dialog.getByLabel('Edit coordinates').selectOption('tcp')
+  const x = dialog.getByLabel('TCP X · cm')
+  await x.fill('1000')
+  await dialog.getByRole('button', { name: 'Save waypoint' }).click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  const target = Number((prior.model.tcp[0] + 0.25).toFixed(4))
+  await x.fill(String(target))
+  await dialog.getByRole('button', { name: 'Save waypoint' }).click()
+  await expect(dialog).not.toBeVisible()
+  await expect.poll(async () => (await state(page)).waypoints.at(-1)?.tcp[0]).toBeCloseTo(target, 4)
+  expect((await state(page)).servos).toEqual(prior.servos)
+})
+
 test('all five rendered joints and TCP agree with Python at varied poses', async ({ page }) => {
   await open(page, true)
   // Use a second local client for explicitly commanded poses so the viewer has to follow WebSocket state.
@@ -137,6 +193,10 @@ test('all five rendered joints and TCP agree with Python at varied poses', async
     await expect.poll(async () => {
       const rendered = (await view.getAttribute('data-tcp') || '').split(',').map(Number)
       return Math.max(...snapshot.model.tcp.map((value, i) => Math.abs(value - rendered[i])))
+    }).toBeLessThan(0.015)
+    await expect.poll(async () => {
+      const apex = JSON.parse(await view.getAttribute('data-marker-tip') || '[]') as number[]
+      return Math.max(...snapshot.model.tcp.map((value, i) => Math.abs(value - apex[i])))
     }).toBeLessThan(0.015)
     await expect.poll(async () => {
       const frames = JSON.parse(await view.getAttribute('data-frames') || '[]') as number[][]
@@ -192,13 +252,18 @@ test('shows A4 paper and distinguishes contact from above, below, and outside', 
     await expect.poll(async () => (await state(page)).enabled).toBe(true)
     const status = page.getByTestId('paper-contact')
     const viewport = page.getByTestId('robot-view')
-    // These poses were independently solved against the project's DH model
-    // at the sheet center, plus the original home pose outside its front edge.
+    // Allow simulated penetration to exercise the below-sheet readout.
+    const original = (await state(page)).configuration
+    await socket.evaluate((ws, config) => ws.send('config_apply', {
+      configuration: { ...config, floor_cm: -0.25, paper: { x_cm: 20.8, y_cm: 0, z_cm: 0 } },
+    }), original)
+    await expect.poll(async () => (await state(page)).configuration.floor_cm).toBe(-0.25)
+    // Ground contact with the perpendicular marker requires a tilt near the sheet's inner edge.
     const poses = [
-      { status: 'above', servos: [90, 125.992, 109.529, 90, 43.537] },
-      { status: 'contact', servos: [90, 121.203, 113.008, 90, 51.805] },
-      { status: 'below', servos: [90, 120.392, 113.409, 90, 53.018] },
-      { status: 'outside', servos: [90, 135, 90, 90, 90] },
+      { status: 'above', servos: [90, 130.266, 138.681, 90, 91.415] },
+      { status: 'contact', servos: [90, 121.173, 139.704, 90, 101.531] },
+      { status: 'below', servos: [90, 120.209, 139.712, 90, 102.503] },
+      { status: 'outside', servos: [135, 135, 90, 90, 90] },
     ]
     for (const pose of poses) {
       await socket.evaluate((ws, servos) => ws.send('move', { servos }), pose.servos)
@@ -219,6 +284,7 @@ test('shows A4 paper and distinguishes contact from above, below, and outside', 
     await expect(status).toHaveCount(0)
     await expect(viewport).toHaveAttribute('data-paper-status', 'hidden')
   } finally {
+    await socket.evaluate(ws => ws.send('config_restore', {}))
     await socket.evaluate(ws => ws.close())
   }
 })

@@ -9,7 +9,7 @@ from uuid import uuid4
 import numpy as np
 
 from robotics_arm.paths import REPO_ROOT
-from robotics_arm.planning.kinematics import load_geometry
+from robotics_arm.planning.kinematics import inverse_batch, load_geometry
 from robotics_arm.planning.trajectory import trajectory
 
 from .hardware import ArduinoArm
@@ -29,7 +29,7 @@ AXES = {"x+": (0, 1), "x-": (0, -1), "y+": (1, 1), "y-": (1, -1), "z+": (2, 1), 
 SHORTCUTS = {"record": "p", "play": "t", "pause": "k", "stop": " ", "home": "h"}
 COMMANDS = {
     "connection", "enable", "settings", "jog", "step", "move", "home",
-    "config_apply", "config_save", "config_load", "config_restore",
+    "config_apply", "config_save", "config_load", "config_restore", "calibration_reset", "paper_preview",
     "record", "waypoint_edit", "waypoint_delete", "waypoint_duplicate", "waypoint_reorder",
     "waypoint_clear", "preview", "play", "pause", "resume", "restart", "goto",
     "save_recording", "load_recording", "rename_recording", "delete_recording",
@@ -54,7 +54,8 @@ class Station:
         self.project = load_geometry()
         self.original = original_configuration(self.project)
         raw_config = read_json(self.directory / "configuration.json", None)
-        self.model = Model(Configuration.model_validate(raw_config) if raw_config else self.original, self.project)
+        self.model = Model(Configuration.model_validate(raw_config) if raw_config else self.original,
+                           self.project, simulation=True)
         self.configuration_revision = 0
         self.q = self.model.home.copy()
         self.commanded = self.q.copy()
@@ -267,6 +268,9 @@ class Station:
             connected=self.connected, enabled=self.enabled,
             moving=bool(self.motion), jogging=bool(self.jog), phase=self.phase,
             servos=self.q.tolist(), commanded=self.commanded.tolist(), measured=None,
+            motion_bounds=self.model.motion_bounds(self.mode == "hardware").tolist(),
+            tcp_waypoint_edit=True,
+            servo_command_scale=1.5 if self.mode == "simulation" or getattr(self.device, "command_scale", 1) == 1.5 else 1,
             state_kind="simulated" if self.mode == "simulation" else "commanded estimate",
             model=self.model.telemetry(self.q), configuration=self.model.config.model_dump(),
             configuration_revision=self.configuration_revision, configuration_id=self.model.config.fingerprint(),
@@ -291,6 +295,7 @@ class Station:
             if not port or not 1200 <= baud <= 2_000_000:
                 raise ValueError("Select a serial port and a valid baud rate.")
         await self.stop("Connection changed. Motion disabled.")
+        self.preview = None
         if self.device:
             old_device, self.device = self.device, None
             try:
@@ -298,6 +303,7 @@ class Station:
             except OSError as error:
                 self.note(str(error), "warning")
         self.mode = self.mode if mode == "disconnect" else mode
+        self.model = Model(self.model.config, self.project, simulation=self.mode == "simulation")
         self.simulation_connected = mode == "simulation"
         self.port = None
         if mode == "simulation":
@@ -378,12 +384,12 @@ class Station:
             pose = self.model.evaluate(self.q)[-1]
             point = pose[:3, 3].copy()
             point[index] += self.settings["step_cm"] * direction
-            target = self.model.inverse(point, self.q, pose[:3, 0])
+            target = self.model.inverse(point, self.q, self.model.pen_direction(pose))
             time_to_target = self.settings["step_cm"] / self.settings["speed_cm"]
             speed = max(1, min(120, np.max(np.abs(target - self.q)) * np.pi / 2 / time_to_target))
         else:
             target = self.q.copy()
-            lo, hi = self.model.bounds[index]
+            lo, hi = self.model.motion_bounds(self.mode == "hardware")[index]
             target[index] = np.clip(target[index] + direction * self.settings["step_deg"], lo, hi)
             if abs(target[index] - self.q[index]) < 1e-6:
                 raise ValueError("Joint limit reached.")
@@ -411,11 +417,60 @@ class Station:
     async def do_home(self, client, payload):
         await self.do_move(client, {"servos": self.model.home})
 
+    def show_calibration_reference(self):
+        reference = self.model.upright_reference()
+        self.selected = None
+        self.preview = {**self.model.telemetry(reference), "kind": "calibration"}
+
+    async def do_calibration_reset(self, client, payload):
+        self.require_idle()
+        if not self.connected:
+            raise ValueError("Connect before opening the calibration reference.")
+        if self.mode == "simulation":
+            if self.preview and self.preview.get("kind") == "calibration":
+                self.preview = None
+            else:
+                self.show_calibration_reference()
+            return
+
+        target = self.model.upright_reference()
+        try:
+            self.model.validate_motion(target, physical=True)
+        except ValueError as error:
+            raise ValueError(f"Upright calibration reference is outside the hardware envelope. {error}") from error
+        self.require_motion(client)
+        self.start_motion(target, min(10, self.settings["speed_deg"]))
+
+    async def do_paper_preview(self, client, payload):
+        self.require_idle()
+        if self.preview and self.preview.get("kind") == "paper":
+            self.preview = None
+            return
+        paper = self.model.config.paper
+        points = [[paper.x_cm, paper.y_cm, paper.z_cm + 1],
+                  [paper.x_cm, paper.y_cm, paper.z_cm]]
+        geometry = self.model.analytic_geometry
+        try:
+            if geometry is not None:
+                poses = np.insert(inverse_batch(geometry, points, pen_angle=180), 3,
+                                  self.model.zero[3], axis=1)
+            else:
+                lift = self.model.inverse(points[0], self.q, [0, 0, -1])
+                poses = [lift, self.model.inverse(points[1], lift, [0, 0, -1])]
+            self.model.validate_motion(trajectory(poses, smooth=False, max_step=1), self.mode == "hardware")
+        except ValueError as error:
+            raise ValueError(f"Cannot preview vertical marker contact and a 1 cm lift here. {error}") from error
+        self.selected = None
+        self.preview = {**self.model.telemetry(poses[-1]), "kind": "paper"}
+
     def apply_config(self, configuration):
         self.require_idle()
-        self.model = Model(configuration, self.project)
+        self.model = Model(configuration, self.project, simulation=self.mode == "simulation")
         self.configuration_revision += 1
-        self.preview = None
+        if self.preview and self.preview.get("kind") == "calibration":
+            self.show_calibration_reference()
+        else:
+            self.preview = None
         self.plan_dirty = True
         self.note("Configuration applied.")
 
@@ -457,12 +512,17 @@ class Station:
         self.require_idle()
         index = self.point_index(payload.get("id"))
         old = self.waypoints[index]
-        values = payload.get("servos", old.servos)
-        self.model.validate_motion(values)
+        if "target_tcp" in payload:
+            values = self.model.inverse(payload["target_tcp"], old.servos)
+        else:
+            values = payload.get("servos", old.servos)
+        self.model.validate_motion(values, self.mode == "hardware")
         self.waypoints[index] = make_waypoint(
             self.model, values, str(payload.get("name", old.name)).strip(), id=old.id,
             timestamp=old.timestamp, speed=payload.get("speed", old.speed), dwell=payload.get("dwell", old.dwell),
         )
+        if self.preview and self.selected == old.id:
+            self.preview = self.model.telemetry(values)
         self.plan_dirty = True
 
     async def do_waypoint_delete(self, client, payload):

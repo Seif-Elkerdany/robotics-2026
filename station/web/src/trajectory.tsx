@@ -1,26 +1,54 @@
 import { useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Copy, Download, Eye, FolderOpen, GripVertical, ListOrdered, Pause,
   Pencil, Play, Plus, Repeat2, RotateCcw, Save, SkipBack, SkipForward, Square, Trash2, Upload } from 'lucide-react'
-import { JOINT_NAMES, act, exportJson, useStation, type Waypoint } from './state'
+import { JOINT_NAMES, act, command, exportJson, useStation, type Waypoint } from './state'
 import { Button, Dialog, Panel, Select } from './ui'
 
 function WaypointDialog({ point, onClose }: { point: Waypoint; onClose: () => void }) {
   const [draft, setDraft] = useState(point)
+  const [coordinates, setCoordinates] = useState('joint')
+  const [tcp, setTcp] = useState(() => point.tcp.map(value => String(Number(value.toFixed(4)))))
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const tcpEditing = useStation(s => s.state?.tcp_waypoint_edit === true)
   const points = useStation(s => s.state!.waypoints)
   const index = points.findIndex(row => row.id === point.id)
   const waypointAction = (action: string, payload: object) => { void act(action, payload); onClose() }
+  async function save() {
+    setSaving(true)
+    setError('')
+    const { id, name, speed, dwell, servos } = draft
+    const target = tcpEditing && coordinates === 'tcp' ? { target_tcp: tcp.map(Number) } : { servos }
+    try {
+      await command('waypoint_edit', { id, name, speed, dwell, ...target })
+      onClose()
+    } catch (issue) {
+      setError((issue as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
   return <Dialog title="Edit waypoint" onClose={onClose}>
-    <form onSubmit={event => { event.preventDefault(); void act('waypoint_edit', draft); onClose() }}>
+    <form onSubmit={event => { event.preventDefault(); void save() }}>
       <div className="dialog-body">
         <label className="dialog-field">Name<input required maxLength={100} value={draft.name}
           onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
-        {JOINT_NAMES.map((name, index) => <label className="dialog-field" key={name}>{name} · °<input type="number" step="any" required
+        {tcpEditing && <div className="dialog-field"><span>Edit coordinates</span>
+          <Select label="Edit coordinates" value={coordinates} onChange={value => { setCoordinates(value); setError('') }}
+            options={[[ 'joint', 'Joint angles' ], [ 'tcp', 'TCP position' ]]} />
+        </div>}
+        {tcpEditing && coordinates === 'tcp' ? (['X', 'Y', 'Z'] as const).map((axis, index) =>
+          <label className="dialog-field" key={axis}>TCP {axis} · cm
+            <input type="number" step="any" required value={tcp[index]}
+              onChange={event => setTcp(tcp.map((value, i) => i === index ? event.target.value : value))} />
+          </label>) : JOINT_NAMES.map((name, index) => <label className="dialog-field" key={name}>{name} · °<input type="number" step="any" required
           value={draft.servos[index]} onChange={event => setDraft({ ...draft,
             servos: draft.servos.map((value, i) => i === index ? Number(event.target.value) : value) })} /></label>)}
         <label className="dialog-field">Speed · °/s<input type="number" min="1" max="120" step="any" value={draft.speed}
           onChange={event => setDraft({ ...draft, speed: Number(event.target.value) })} /></label>
         <label className="dialog-field">Dwell · s<input type="number" min="0" max="60" step="any" value={draft.dwell}
           onChange={event => setDraft({ ...draft, dwell: Number(event.target.value) })} /></label>
+        {error && <p className="inline-error" role="alert">{error}</p>}
       </div>
       <div className="mobile-waypoint-actions">
         <Button variant="ghost" onClick={() => waypointAction('record', { after: point.id })}><Plus size={15} /> Insert after</Button>
@@ -30,7 +58,8 @@ function WaypointDialog({ point, onClose }: { point: Waypoint; onClose: () => vo
         <Button variant="ghost" disabled={index < 0 || index === points.length - 1}
           onClick={() => waypointAction('waypoint_reorder', { id: point.id, target: points[index + 1].id })}><ChevronDown size={15} /> Move later</Button>
       </div>
-      <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" variant="primary">Save waypoint</Button></footer>
+      <footer><Button onClick={onClose}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={saving}>Save waypoint</Button></footer>
     </form>
   </Dialog>
 }

@@ -105,7 +105,8 @@ software, and physical pen lift and contact calibration are still open.
 The drawing planner reads the five standard DH rows from
 [config/arm_geometry.json](config/arm_geometry.json). Edit the row's `a_cm`
 and `d_cm` values using its measurement notes. Update `dh.tool_length_cm`
-when the distance from frame 5 to the pen tip changes. The
+for the wrist-to-grip distance and `dh.pen_d_cm` for fixed row 6, the signed
+offset from the marker grip to its tip. The
 [DH measurement guide](docs/DRAWING.md#dh-table-and-pivot-measurements)
 lists the values, servo references, and measurement points. Run
 `.\venv\Scripts\python.exe kinematics.py` to check the model without connecting

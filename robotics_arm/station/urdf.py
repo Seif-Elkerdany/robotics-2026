@@ -20,12 +20,20 @@ def make_urdf(configuration):
         SubElement(fixed, "child", {"link": frame})
         SubElement(fixed, "origin", {"xyz": f"{row.a} 0 {row.d}", "rpy": f"{math.radians(row.alpha)} 0 0"})
         parent = frame
-    tool = configuration.tool_length_cm
+    length = configuration.tool_length_cm
     angle = math.radians(configuration.pen_offset_deg)
-    SubElement(robot, "link", {"name": "tcp"})
-    fixed = SubElement(robot, "joint", {"name": "pen_tip", "type": "fixed"})
-    SubElement(fixed, "parent", {"link": parent})
-    SubElement(fixed, "child", {"link": "tcp"})
-    SubElement(fixed, "origin", {"xyz": f"{tool * math.cos(angle)} {tool * math.sin(angle)} 0",
-                                 "rpy": f"0 0 {angle}"})
+    if configuration.pen_d_cm is None:
+        fixed_link(robot, "pen_tip", parent, "tcp",
+                   f"{length * math.cos(angle)} {length * math.sin(angle)} 0", f"0 0 {angle}")
+    else:
+        fixed_link(robot, "marker_mount", parent, "pen_mount", f"{length} 0 0", f"{math.pi / 2} 0 {angle}")
+        fixed_link(robot, "pen_tip", "pen_mount", "tcp", f"0 0 {configuration.pen_d_cm}", "0 0 0")
     return tostring(robot, encoding="unicode")
+
+
+def fixed_link(robot, name, parent, child, xyz, rpy):
+    SubElement(robot, "link", {"name": child})
+    joint = SubElement(robot, "joint", {"name": name, "type": "fixed"})
+    SubElement(joint, "parent", {"link": parent})
+    SubElement(joint, "child", {"link": child})
+    SubElement(joint, "origin", {"xyz": xyz, "rpy": rpy})

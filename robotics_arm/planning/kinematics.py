@@ -42,8 +42,10 @@ def forward_batch(g, joints):
     servos = np.column_stack((base, shoulder, elbow, np.full_like(base, g["twist_deg"]), tilt))
     theta = dh.servo_to_theta(g, servos)
     pen_offset = g["pen_offset_deg"]
-    tip = dh.tip_transforms(rows, theta, tool_length, pen_offset)
-    pen_angle = theta[:, 1] + theta[:, 2] + theta[:, 4] + 90 + pen_offset
+    pen_d = g.get("dh", {}).get("pen_d_cm")
+    tip = dh.tip_transforms(rows, theta, tool_length, pen_offset, pen_d)
+    mount_angle = 90 if pen_d is not None else 0
+    pen_angle = theta[:, 1] + theta[:, 2] + theta[:, 4] + 90 + pen_offset + mount_angle
     return np.column_stack((tip[:, :3, 3], pen_angle))
 
 
@@ -56,7 +58,8 @@ def max_horizontal_reach(g):
     """Conservative reach bound used before allocating drawing samples."""
     rows, tool_length = dh.parameters(g)
     a, _, d = rows.T
-    return abs(a[0]) + np.hypot(a[1:], d[1:]).sum() + tool_length
+    pen_d = g.get("dh", {}).get("pen_d_cm")
+    return abs(a[0]) + np.hypot(a[1:], d[1:]).sum() + tool_length + abs(pen_d or 0)
 
 
 def inverse_batch(g, positions, pen_angle=None):
@@ -98,9 +101,14 @@ def inverse_batch(g, positions, pen_angle=None):
     # Remove the wrist-tilt row's extension and the pen transform, then
     # solve the two-link triangle in the arm's vertical plane.
     pen_rad = np.deg2rad(pen)
-    flange_rad = np.deg2rad(pen - g["pen_offset_deg"])
-    rw = radial - a[0] - a[4] * np.sin(flange_rad) - tool_length * np.sin(pen_rad)
-    zw = z - d[0] - a[4] * np.cos(flange_rad) - tool_length * np.cos(pen_rad)
+    pen_d = g.get("dh", {}).get("pen_d_cm")
+    mount_angle = 90 if pen_d is not None else 0
+    flange_angle = pen - g["pen_offset_deg"] - mount_angle
+    flange_rad = np.deg2rad(flange_angle)
+    grip_extension = a[4] + (tool_length if pen_d is not None else 0)
+    pen_length = -pen_d if pen_d is not None else tool_length
+    rw = radial - a[0] - grip_extension * np.sin(flange_rad) - pen_length * np.sin(pen_rad)
+    zw = z - d[0] - grip_extension * np.cos(flange_rad) - pen_length * np.cos(pen_rad)
     distance = np.hypot(rw, zw)
     min_reach, max_reach = abs(L1 - L2), L1 + L2
     too_far = (distance > max_reach - 1e-6) | (distance < min_reach + 1e-6)
@@ -117,7 +125,7 @@ def inverse_batch(g, positions, pen_angle=None):
     forearm = np.arctan2(rw - L1 * np.sin(upper), zw - L1 * np.cos(upper))
     upper, forearm = np.rad2deg(upper), np.rad2deg(forearm)
     elbow_angle = forearm - upper - forearm_angle_offset
-    tilt_angle = pen - g["pen_offset_deg"] - forearm + forearm_angle_offset
+    tilt_angle = flange_angle - forearm + forearm_angle_offset
     joints = {
         "base": base,
         "shoulder": g["shoulder_up_deg"] - upper,

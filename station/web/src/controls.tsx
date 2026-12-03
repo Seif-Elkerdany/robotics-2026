@@ -81,21 +81,27 @@ function JointSlider({ index }: { index: number }) {
   const online = useStation(s => s.online)
   const value = useStation(s => s.state!.servos[index])
   const joint = useStation(s => s.state!.configuration.joints[index])
+  const motionBounds = useStation(s => s.state!.motion_bounds?.[index])
+  const commandScale = useStation(s => s.state!.servo_command_scale ?? 1)
   const enabled = useStation(s => s.state!.enabled)
   const busy = useStation(s => s.state!.moving || s.state!.phase === 'playing' || s.state!.phase === 'paused')
   const [draft, setDraft] = useState<number | null>(null)
   const bounds = [joint.zero + (joint.joint_min - joint.offset) * joint.direction,
     joint.zero + (joint.joint_max - joint.offset) * joint.direction]
-  const min = Math.max(joint.servo_min, Math.min(...bounds)), max = Math.min(joint.servo_max, Math.max(...bounds))
+  const [modelMin, modelMax] = motionBounds ?? [Math.max(joint.servo_min, Math.min(...bounds)),
+    Math.min(joint.servo_max, Math.max(...bounds))]
+  const min = modelMin * commandScale
+  const max = modelMax * commandScale
   const name = JOINT_NAMES[index]
-  const current = draft ?? value
+  const displayed = value * commandScale
+  const current = draft ?? displayed
   const move = (next: number) => {
     const servos = useStation.getState().state!.servos.slice()
-    servos[index] = next
+    servos[index] = next / commandScale
     void act('move', { servos })
   }
   const commit = () => {
-    if (draft !== null && draft !== value) move(draft)
+    if (draft !== null && draft !== displayed) move(draft)
     setDraft(null)
   }
   return <div className="joint-row">
@@ -164,7 +170,10 @@ export function RobotControls() {
         </div>
         {cartesian ? <div className="cartesian-position">
           {['X', 'Y', 'Z'].map((axis, index) => <div key={axis}><span>{axis}</span><strong>{state.model.tcp[index].toFixed(2)}</strong><small>cm</small></div>)}
-        </div> : <div className="joint-grid">{JOINT_NAMES.map((name, index) => <JointSlider key={name} index={index} />)}</div>}
+        </div> : <>
+          {state.servo_command_scale === 1.5 && <span className="muted metadata">0–270° command scale</span>}
+          <div className="joint-grid">{JOINT_NAMES.map((name, index) => <JointSlider key={name} index={index} />)}</div>
+        </>}
         <div className="motion-settings">
           <label>Step <div><EditableNumber label="Jog step" value={cartesian ? state.settings.step_cm : state.settings.step_deg}
             onCommit={value => void act('settings', { [cartesian ? 'step_cm' : 'step_deg']: value })} />
