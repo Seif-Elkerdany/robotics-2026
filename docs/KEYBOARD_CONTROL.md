@@ -1,7 +1,10 @@
 # Moving the arm with the keyboard
 
 How to steer the arm with keys, register points, and play them back as a trajectory, using `teach.py`.
-For calibration values and the reasons behind each limit, see [CONTEXT.md](CONTEXT.md).
+This workflow uses a Windows terminal and the physical arm. For browser
+controls and simulation, see [Arm Station](STATION.md#teach--repeat).
+The [hardware guide](CONTEXT.md#start-up-and-shut-down-pen-glued) covers
+calibration values and the start-up procedure.
 
 ## Before you start
 
@@ -16,7 +19,7 @@ For calibration values and the reasons behind each limit, see [CONTEXT.md](CONTE
 
 ## Starting the program
 
-Open a terminal in `A:\Coding\robotics_shrouq` and run:
+Open a terminal in the repository root and run.
 
 ```powershell
 .\venv\Scripts\python.exe teach.py
@@ -26,15 +29,15 @@ Options:
 
 | Option | Does |
 |---|---|
-| `--load` | start with the points saved last time (`teach_points.json`) |
-| `--plan` | only print the trajectory of the saved points, don't connect to the arm |
+| `--load` | start with the points saved last time (`data/trajectories/teach_points.json`) |
+| `--plan` | Print the saved point count and move counts for smooth and straight trajectories offline. |
 
-**Connection:** if `tools\arm_bridge.py` is already running, `teach.py` talks through it and the board is **not** reset. Otherwise `teach.py` opens COM5 itself, which **resets the board: the arm goes limp**. Only one program can hold COM5 at a time; close the Arduino IDE's Serial Monitor first.
+**Connection:** if the arm bridge is already running, `teach.py` talks through it and the board is **not** reset. Otherwise `teach.py` opens COM5 itself, which **resets the board: the arm goes limp**. Only one program can hold COM5 at a time; close the Arduino IDE's Serial Monitor first.
 
 To run the bridge yourself, in a second terminal (leave it open):
 
 ```powershell
-.\venv\Scripts\python.exe tools\arm_bridge.py COM5
+.\venv\Scripts\python.exe -m robotics_arm.control.bridge COM5
 ```
 
 Then press **`e`** in `teach.py` to switch the joints on (base, shoulder, elbow, twist, tilt, one at a time at their stored angles; the gripper stays off).
@@ -51,9 +54,15 @@ Then press **`e`** in `teach.py` to switch the joints on (base, shoulder, elbow,
 | `u` / `j` | wrist tilt | pen tip **up** / **down** |
 | `z` / `c` | wrist twist | gripper rotates one way / the other |
 
-Each press moves one step, quickly (steering always runs at 15 deg/s). **Holding a key** adds the repeats into one bigger move (up to 10 steps), so the arm stops as soon as you let go.
+Each press normally moves one step at a configured 15 deg/s. Holding a key
+merges up to 10 buffered repeats into one move. A move that was already sent
+can finish after you release the key.
 
-**When a key seems to do nothing, a joint is at its limit.** The end of the status line says which, for example `limit: tilt 135` or `limit: shoulder 120`. Move the other way, or use another joint. With pen-lock on, the elbow keys also need the tilt to move: if the tilt is at its limit, only the elbow moves and the pen angle changes. A pose that would overload a servo is refused with `ERR load ...`.
+When a joint hits a limit, the status line shows which one, for example
+`limit: tilt 135`. Move the other way or choose another joint. Pen-lock also
+needs wrist-tilt travel. If tilt has reached its limit, the elbow can still
+move and change the pen angle. The firmware reports `ERR load ...` when its
+gravity load guard refuses a move.
 
 ### Step size and speed
 
@@ -80,28 +89,33 @@ Turn it off (`k`) when you want to change the pen angle itself with `u` / `j`.
 
 | Key | Does |
 |---|---|
-| `p` | **register** the current pose as the next point (saved to `teach_points.json` right away) |
+| `p` | **register** the current pose as the next point (saved to `data/trajectories/teach_points.json` right away) |
 | `t` | **run the trajectory** through all points, in order (needs **at least 2 points**). **Space** or **Esc** stops it |
-| `m` | trajectory shape: **smooth** curve through every point (start) / **straight** lines between points |
+| `m` | Toggle between smooth Catmull–Rom interpolation (default) and straight segments in joint space. |
 | Backspace | delete the last point |
 | `n` then `n` | delete all points (press twice to confirm) |
 
 When you press `t`:
 1. The arm moves slowly (eased) to the first point. So after steering away, `t` first brings the arm back to point 1: that's expected.
-2. It then follows the path at the current speed, all joints moving together, at constant speed (the sketch's `M 0` mode).
-3. The path goes exactly through every registered point; between points it is sampled so no joint moves more than about 1 degree per step.
+2. It then streams fixed-speed segments (`M 0` on the current sketch), with
+   all joints moving together within each move.
+3. The planner samples the joint-space path at about 1° per step and passes
+   through each recorded pose. The pen's path can curve in Cartesian space.
 
 ### Power and safety
 
 | Key | Does |
 |---|---|
-| **Space** | **emergency stop**: stops the current move and releases every servo |
+| **Space** | Request software stop and release. During replay, the terminal reads Space or Esc between firmware replies. |
 | `x` | release all servos (the arm goes limp: support it first) |
 | `e` | switch joints back on at their stored angles (gripper stays off) |
 | `h` | show the key list |
-| `q` | quit (points stay saved) |
+| `q` | Quit the program. Changes to recorded points have already been saved. |
 
-Pulling the USB cable also stops everything immediately.
+Support the arm and use `x` to release before quitting. The serial bridge
+serves commands serially. A pending move can delay a stop request through the
+bridge, and a disconnected cable can prevent delivery altogether. Use the
+physical cutoff if software cannot reach the arm.
 
 ## The status line
 
@@ -141,7 +155,9 @@ The sketch also refuses poses where gravity would overload a servo (weight check
 3. Press `p` (corner 1).
 4. Move to the next corner (`a`/`d` sideways, `w`/`s` + `r`/`f` toward or away from the base), keep the pen touching, press `p`. Repeat for corners 2, 3, 4.
 5. Move back to corner 1 and press `p` again so the square closes.
-6. Press `m` once to switch to **straight lines** (sharp corners), set a slow speed with `-`, then press `t`.
+6. Press `m` once to switch to **straight joint segments**, set a slow speed
+   with `-`, then press `t`. Add more taught points along an edge when the
+   tip needs to follow it more closely.
 
 To lift the pen between shapes, register a point slightly above the paper before moving on, and another one above the next start.
 
@@ -154,7 +170,7 @@ To lift the pen between shapes, register a point slightly above the paper before
 | A key only works once / `limit: ...` | That joint is at its limit; move it the other way or use another joint. |
 | `ERR range ...` | That joint is at its limit; move another joint instead. |
 | Pressing `t` undoes my moves | `t` always starts by going to point 1. Register at least 2 points first. |
-| Moves feel slow / lag behind the keys | Update `teach.py` (steering now runs at 15 deg/s and merges held keys). |
+| Moves feel slow or lag behind the keys | Use shorter presses and wait for the current firmware reply. Check the last status message for a range or load error. |
 | `ERR load ...` | The pose is too heavy for that servo; bring the arm back toward vertical (`w`). |
 | `ERR not_enabled ...` | Press `e` to switch the joints on. |
 | "No bridge running: opening COM5 directly" | The board just reset and the arm went limp. Expected without the bridge. |

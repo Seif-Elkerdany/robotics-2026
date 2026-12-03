@@ -1,25 +1,26 @@
-# Robot arm: working context
+# Hardware and firmware
 
-The current state of the arm: hardware, calibration, limits, firmware, tools and open problems.
-Read this before touching the arm. **How we got here** (every test, result and mistake) is in [HISTORY.md](HISTORY.md).
-**How to drive it with the keyboard** is in [KEYBOARD_CONTROL.md](KEYBOARD_CONTROL.md).
+This guide records the wiring, measured limits, firmware protocol, calibration
+status, and procedures for the assembled arm. See the [project history](HISTORY.md)
+for test results, the [drawing guide](DRAWING.md) for DH and shape planning,
+and the [station guide](STATION.md) for the digital twin.
 
 Goal: a pen glued to the gripper draws **shapes** (lines, squares, circles, polygons) on paper (target A4; currently a notebook about 30% smaller).
 
-Last updated: 2026-12-02.
+Last updated 2026-12-03.
 
 ## Current status (end of this stage)
 
 | Area | State |
 |---|---|
-| Firmware `arm_draw/arm_draw.ino` | Uploaded and working. 34 no-motion self-tests pass. |
+| Firmware `firmware/arm_draw/arm_draw.ino` | The sketch was uploaded and passed 34 no-motion checks in the earlier hardware session. |
 | Channels, directions, limits | All six joints identified and tested (see [Joints](#joints)). |
 | Pen | Glued to the gripper. **The gripper servo stays off.** |
-| Touch / pen-down | Touch detection by supply voltage works for a real press. After the pen was refitted, the paper is just past elbow 108 (shoulder 120, tilt 48). |
-| Keyboard teach + replay (`teach.py`) | Works on the arm: 9 trajectories played with every move accepted. 6 points saved in `teach_points.json`. |
-| Inverse-kinematics drawing (`draw.py`) | Plans line/rect/circle/polygon in dry runs. **Not used on paper yet**: a model "lift" test pushed the pen down, so a sign/offset in the model is still wrong for vertical moves. |
-| Power | Servos run from the Mega 5V / USB (user's choice). Holding is fine; motion dips the supply to ~4.4 V. |
-| Git | Not set up yet. `.gitignore` is ready. |
+| Touch / pen-down | The supply voltage fell during a hard press. After the pen refit, the last confirmed free pose was near elbow 108° with shoulder 120° and tilt 48°. The exact contact angle is open. |
+| Keyboard teach + replay (`teach.py`) | Works on the arm: 9 trajectories played with every move accepted. 6 points saved in `data/trajectories/teach_points.json`. |
+| Inverse-kinematics drawing (`draw.py`) | Plans individual shapes or several shapes in one dry run. A prior modeled lift pressed the real pen harder, so contact and vertical calibration still need work. |
+| Arm Station | The digital twin, A4 overlay, and waypoints have browser test coverage. USB protocol tests use simulated serial replies. |
+| Power | In the logged USB-powered setup, motion dipped the supply to about 4.4 V. |
 
 ## Hardware
 
@@ -86,7 +87,7 @@ The real breaking point was never reached. Loads at known poses: HOME = 70 / 94 
 
 ## Geometry and models
 
-### Dimensions (`arm_geometry.json`)
+### Dimensions (`config/arm_geometry.json`)
 
 | What | Value | Source |
 |---|---|---|
@@ -99,7 +100,14 @@ The real breaking point was never reached. Loads at known poses: HOME = 70 / 94 
 | forearm in line with lower segment | elbow servo 15 | from the photo pose |
 | gripper in line with forearm | tilt servo 90 | photo |
 
-Neither the product page nor the original HowToMechatronics article lists dimensions (they are only in the paid 3D files), so the lengths come from the user's ruler.
+The baseline uses the available ruler measurements and photo estimates. Measure
+pivot-axis distances directly when refining the table.
+
+### Standard DH table for drawing
+
+The [drawing guide](DRAWING.md#dh-table-and-pivot-measurements) lists the five
+rows in `config/arm_geometry.json`, where to measure each value, and the
+servo reference angles. The firmware torque guard uses the load model below.
 
 ### Angle conventions (same in firmware and `kinematics.py`)
 
@@ -116,17 +124,28 @@ Same angles, masses estimated (upper arm 100 g at 6 cm, forearm 60 g at 6 cm, wr
 
 ### Kinematics model (`kinematics.py`)
 
-Frame: origin on the paper under the base axis, x straight ahead, y left, z up (cm). `forward()` = joint angles -> pen tip; `inverse()` = pen tip + pen angle -> joint angles (refuses unreachable points and joint-limit violations).
+The origin is on the paper under the base axis. X points straight ahead, Y
+points left, and Z points up, in cm. Forward kinematics multiplies the five DH
+transforms and the fixed pen transform in NumPy. The inverse solver uses the
+same DH distances to solve for the joints with wrist twist fixed. It rejects
+points outside the workspace or joint limits.
 
-Check against reality: at the touch pose 90 / 120 / 113.5 / 53.5 the model puts the pen **0.4 cm** from the paper and **20.8 cm** out from the base axis, pen 15 deg off vertical. But:
+At the original drawing reference pose `90 / 120 / 113.5 / 53.5` the
+model puts the pen tip **0.43 cm below** the modeled ground and **20.81 cm**
+in front of the base, at 15° from vertical down. These are model outputs.
+The physical tests found the following discrepancies.
 - a model "lift the pen 1 cm" move made the pen **press harder**, so something is still off for vertical motion (a sign, or the shoulder/elbow reference angles);
 - a 25 deg base sweep drew a line the user measured at 3-4 cm, while 20.8 cm out predicts ~9 cm.
 
 **Treat the model as not calibrated.** `draw.py` has not drawn on paper yet.
 
-## Firmware (`arm_draw/arm_draw.ino`)
+## Firmware (`firmware/arm_draw/arm_draw.ino`)
 
-Serial 115200 baud, one command per line, exactly one reply line per command (`OK ...` / `ERR ...`). All servos start **limp** after power-up or reset.
+The firmware opens serial at 115200 baud and prints `READY` after startup.
+Send one newline-terminated command at a time. Replies include `OK`, `ERR`,
+`POS`, `LOAD`, and `VCC` depending on the command. Send `!` as a raw byte for
+software stop. It returns `STOPPED` while idle or `ERR stopped` when
+interrupting a move. All servos start released after power-up or reset.
 
 | Command | Does |
 |---|---|
@@ -142,7 +161,7 @@ Serial 115200 baud, one command per line, exactly one reply line per command (`O
 | `G 0` / `G 1` | weight guard off / on (off only for calibration with the arm supported; resets to on) |
 | `R ch us` | raw pulse on any channel 0..15 (500..2500 us, 0 = off). Wiring checks only; bypasses limits |
 | `X` | release all servos |
-| `!` | emergency stop: works in the middle of a move; releases everything |
+| `!` | Software stop. Releases every channel when received, including during a move. |
 
 Errors: `ERR args`, `ERR number`, `ERR range <joint> <min>..<max>`, `ERR load <joint> <%>`, `ERR load home <joint>`, `ERR not_enabled [joint]`, `ERR too_long`, `ERR unknown`, `ERR stopped`.
 
@@ -150,11 +169,15 @@ Motion: all joints start and finish together (straight line in joint space, **no
 
 At start-up the sketch turns every PCA9685 channel off **before** initialising it (the chip keeps its outputs across an Arduino reset).
 
-Upload (stop `tools/arm_bridge.py` first, it holds COM5; **the upload resets the board and the arm goes limp**):
+Install the **Adafruit PWM Servo Driver Library** using Arduino Library
+Manager. The Mega board uses `arduino:avr:mega`. Close the station's hardware
+connection, TCP bridge, and Serial Monitor before uploading. Support the arm
+because the upload resets the board and releases the servos. Replace COM5
+with the arm's current port if it differs.
 
 ```powershell
-& "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe" compile --fqbn arduino:avr:mega -u -p COM5 arm_draw
-.\venv\Scripts\python.exe tools\selftest_nomotion.py COM5
+& "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe" compile --fqbn arduino:avr:mega -u -p COM5 .\firmware\arm_draw
+.\venv\Scripts\python.exe -m tools.diagnostics.selftest_nomotion COM5
 ```
 
 ## Power
@@ -170,45 +193,62 @@ Measured with `B`:
 | moves at V 20 without / with easing | 4.40 V / 4.50 V |
 | pen pressing hard into the paper | 4.2-4.3 V steady |
 
-Holding is fine on USB power; motion dips the supply and makes moves slightly jerky. The original design used an external 5 V >= 2 A supply. A separate 5-6 V, 5 A+ supply on the PCA9685 green terminal (removing the Mega 5V -> V+ link, keeping GND shared) would remove the dips. The user prefers the current setup for now.
+These are historical readings from the USB-powered setup. The `B` command
+measures the Mega's 5 V rail. It can show relative sag when the servos share
+that rail. With separate servo power, use a measurement on the servo rail for
+that purpose. Keep logic VCC and servo V+ distinct when changing the wiring,
+and keep grounds shared.
 
 ## Start-up and shut-down (pen glued)
 
-1. The arm is folded when stored. **Opening the serial port resets the Mega and all servos go limp**: support the arm whenever a script connects or the sketch is uploaded.
-2. Start the persistent connection so later scripts don't reset the board: `.\venv\Scripts\python.exe tools\arm_bridge.py COM5` (leave it running).
-3. **Place the arm by hand close to the angles the board has stored** (after a reset: HOME 90 / 135 / 90 / 90 / 90). The servos jump to the stored angles when switched on.
-4. Switch on joints **0-4 only**: `teach.py` key `e`, or `E 0 ..` ... `E 4 ..` (never plain `E`).
-5. Shut down: support the arm, send `X` (or Space in `teach.py`), then fold it.
+1. Support the arm before connecting USB serial or uploading. The Mega can
+   reset and release all servo channels when the serial port opens.
+2. Choose one serial owner. In [Arm Station](STATION.md#arduino-connection-and-safety),
+   select **Arduino Mega**, its port, and baud 115200. For the terminal, start
+   `.\venv\Scripts\python.exe -m robotics_arm.control.bridge COM5` and keep it
+   open for later tools.
+3. Place the supported arm near the stored angles before enabling. After a
+   reset, home for joints 0–4 is `90 / 135 / 90 / 90 / 90`. A servo can jump
+   to its stored angle when enabled.
+4. Enable joints 0–4 using **Enable motion** in the station, `e` in
+   `teach.py`, or indexed `E i` commands. Leave the glued gripper released.
+5. Before shutdown, support the arm, request release, and check for it.
+   Disconnect in the station or send `X` through the bridge. A USB disconnect
+   can interrupt the stop command. Use a physical power cutoff if software
+   cannot reach the arm.
 
 ## Tools
 
-| File | Use | Safe with the pen glued? |
+Run Python modules from the repository root using `python -m`.
+
+| File | Use | Motion and gripper behavior |
 |---|---|---|
-| `teach.py` | keyboard steering, `p` registers points, `t` plays a trajectory ([guide](KEYBOARD_CONTROL.md)) | yes (never moves the gripper) |
-| `draw.py` | shapes with inverse kinematics (`--dry` plans only) | yes, but the model isn't calibrated |
-| `kinematics.py` + `arm_geometry.json` | arm model; run `kinematics.py` for a self-check | (no arm) |
-| `tools/arm_bridge.py` | keeps one serial connection open, relays commands over local TCP 8765 | yes |
-| `tools/arm_send.py` | send commands through the bridge (`"~1.5"` = pause) | yes |
-| `tools/pen_touch.py` | lower the pen (elbow + tilt together) until the supply dips | yes |
-| `tools/calib_radial.py` | contact pose for several shoulder angles -> `drawing_calib.json` | yes |
-| `tools/selftest_nomotion.py` | 34 firmware checks that never move a servo | yes |
-| `tools/break_test.py` | step one joint, log load and supply, stop on strain | yes |
-| `tools/wiggle.sh` | wiggle raw channels | **no** if a gripper channel is included |
-| `tools/i2c_probe/` | read-only I2C scan and PCA9685 register dump (separate sketch, replaces `arm_draw` on the board) | yes (no motion) |
-| `tools/serial_read.py` | print what the board sends for N seconds | yes |
-| `arm_console.py` | simple interactive console (resets the board on connect) | careful: don't type plain `E` |
-| `tools/first_motion.py`, `tools/power_test.py`, `tools/channel_id.py` | early tests | **no: they switch on all 6 joints including the gripper** |
-| `backup/arm_draw_original.ino` | the first sketch (broken: pasted twice, 5 servos) | - |
+| `teach.py` | keyboard steering, `p` registers points, `t` plays a trajectory ([guide](KEYBOARD_CONTROL.md)) | Enables joints 0–4. Compare loaded poses with the board's gripper angle before replay. |
+| `draw.py` | shapes with inverse kinematics | `--dry` plans offline. Live drawing requires physical pen calibration. |
+| `kinematics.py` + `config/arm_geometry.json` | arm model; run `python -m robotics_arm.planning.kinematics` for a self-check | Offline. |
+| `robotics_arm/control/bridge.py` | keeps one serial connection open and relays commands over local TCP 8765 | Opening USB can reset and release the board. Motion depends on the relayed command. |
+| `robotics_arm/cli/send.py` | send commands through the bridge (`"~1.5"` = pause) | depends on the command |
+| `tools/calibration/pen_touch.py` | lower through elbow and wrist steps, then back off one step when the Mega supply dips | Requires a clear starting pose and USB-powered servo rail for the voltage heuristic to be relevant. |
+| `tools/calibration/calib_radial.py` | sample contact at several shoulder angles and write `data/calibration/drawing_calib.json` | Moves several joints using the historical reference pose. |
+| `tools/diagnostics/selftest_nomotion.py` | 34 firmware checks using read, refuse, and release commands | Resets the board and leaves channels released. |
+| `tools/diagnostics/break_test.py` | step one joint while logging load and supply | Temporarily disables the gravity guard. |
+| `tools/diagnostics/wiggle.sh` | wiggle raw channels | Raw pulses bypass joint and load limits. |
+| `firmware/i2c_probe/` | read-only I2C scan and PCA9685 register dump | Uploading replaces `arm_draw` on the board. |
+| `tools/diagnostics/serial_read.py` | print what the board sends for a set time | Opening USB can reset and release the board. |
+| `arm_console.py` | simple interactive USB serial console | Motion depends on the command. Use indexed enable commands for joints 0–4. |
+| `tools/diagnostics/first_motion.py`, `tools/diagnostics/power_test.py`, `tools/diagnostics/channel_id.py` | early hardware tests | Enable all six servos, including the gripper. Avoid these tests with the pen attached. |
 
 Data files:
-- `teach_points.json`: points registered in `teach.py` (joint order base, shoulder, elbow, twist, tilt, gripper).
-- `drawing_calib.json`: output of the **first** toward/away calibration run, **unreliable** (the pen was already pressing during that run; see HISTORY.md).
+- `data/trajectories/teach_points.json`: points registered in `teach.py` (joint order base, shoulder, elbow, twist, tilt, gripper).
+- `data/calibration/drawing_calib.json`: output of the **first** toward/away calibration run, **unreliable** (the pen was already pressing during that run; see HISTORY.md).
 
 ## Known problems and next steps
 
 1. **Kinematics model for vertical moves** is wrong somewhere ("lift" pressed harder). Next: with the pen in the air, move shoulder, elbow and tilt one at a time by a few degrees and note whether the tip goes up/down/toward/away; compare with `kinematics.forward()`; fix the sign or reference angle; then re-check at two touch poses.
 2. **Base radius mismatch** (model 20.8 cm vs 3-4 cm line for 25 deg). Measure the distance from the base centre to the pen tip at the drawing pose with a ruler.
-3. **Pen-down height after the refit**: run `tools/pen_touch.py 0.5 0.5 150` from a free pose at shoulder 120 to find the exact contact (paper is just past elbow 108, tilt 48).
+3. **Pen-down height after the refit**: establish light contact from a known
+   free pose and measure the result. The historical voltage test reached
+   elbow 108° and tilt 48° at shoulder 120° without detecting contact. A
+   voltage dip indicates load on the shared rail and can occur after contact.
 4. **First real `draw.py` shape**: a 6 cm line across, then a rectangle, inside the user's area: at most 7.5 cm left/right and about 4 cm toward/away from the base, shapes placed toward the base (`--offset -1.5 0`) because the shoulder is at its forward limit.
 5. Hardware (optional): rubber band at the shoulder, servo extension leads / glue on the plugs (wire length is the main limit), separate servo power supply.
-6. Commit to GitHub (not done yet).

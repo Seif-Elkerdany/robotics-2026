@@ -1,0 +1,119 @@
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import * as Tabs from '@radix-ui/react-tabs'
+import { Activity, AlertTriangle, Box, CircuitBoard, Plug, Radio, Settings2, Waypoints, X } from 'lucide-react'
+import { ConfigurationPanel, Matrices } from './configuration'
+import { RobotControls, TelemetryPanel, useKeyboard } from './controls'
+import { Viewport } from './robot'
+import { act, command, connect, useStation } from './state'
+import { TrajectoryPanel } from './trajectory'
+import { Button, Dialog, Select } from './ui'
+import './styles.css'
+
+function ConnectionDialog({ close }: { close: () => void }) {
+  const state = useStation(s => s.state)!
+  const [mode, setMode] = useState(state.mode)
+  const [port, setPort] = useState(state.port ?? '')
+  const [baud, setBaud] = useState('115200')
+  const [ports, setPorts] = useState<{ port: string; label: string }[]>([])
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch('/api/ports', { signal: controller.signal }).then(response => response.json()).then(setPorts).catch(() => {})
+    return () => controller.abort()
+  }, [])
+  async function submit(kind: string) {
+    setPending(true)
+    setError('')
+    try {
+      await command('connection', { mode: kind, port, baud: Number(baud) })
+      close()
+    } catch (e) { setError((e as Error).message) }
+    finally { setPending(false) }
+  }
+  return <Dialog title="Robot connection" onClose={close}>
+    <form onSubmit={event => { event.preventDefault(); void submit(mode) }}>
+      <div className="dialog-body">
+        <label className="dialog-field">Mode <Select label="Operating mode" value={mode}
+          onChange={value => setMode(value as typeof mode)} options={[[ 'simulation', 'Simulation' ], [ 'hardware', 'Arduino Mega' ]]} /></label>
+        {mode === 'hardware' ? <>
+          <label className="dialog-field">Serial port <input required autoComplete="off" placeholder="COM5" list="available-ports"
+            value={port} onChange={event => setPort(event.target.value)} /></label>
+          <datalist id="available-ports">{ports.map(entry => <option key={entry.port} value={entry.port}>{entry.label}</option>)}</datalist>
+          <label className="dialog-field">Baud rate <input type="number" min="1200" max="2000000" required value={baud}
+            onChange={event => setBaud(event.target.value)} /></label>
+          <p className="subtle-note">USB connection resets this board and may release the arm. Support the arm before connecting and enabling motion.</p>
+        </> : <p className="subtle-note">Simulation runs locally. Enable motion after switching modes or reconnecting.</p>}
+        {error && <p className="inline-error">{error}</p>}
+      </div>
+      <footer>
+        {state.mode === 'simulation' && state.connected && <Button variant="ghost" onClick={() => { void act('fault'); close() }}>Test connection loss</Button>}
+        {state.connected && <Button onClick={() => void submit('disconnect')} disabled={pending}>Disconnect</Button>}
+        <Button type="submit" variant="primary" disabled={pending}><Plug size={15} /> {pending ? 'Connecting…' : 'Connect'}</Button>
+      </footer>
+    </form>
+  </Dialog>
+}
+
+function StationApp() {
+  const state = useStation(s => s.state)
+  const online = useStation(s => s.online)
+  const alert = useStation(s => s.alert)
+  const [tab, setTab] = useState('teach')
+  const [connection, setConnection] = useState(false)
+  const [dismissed, setDismissed] = useState('')
+  useEffect(connect, [])
+  useKeyboard(tab === 'teach')
+  const teaching = tab === 'teach'
+  const banner = alert || (state?.message_level !== 'info' ? state?.message : '') || ''
+  const showBanner = banner && banner !== dismissed
+  return <Tabs.Root value={tab} onValueChange={setTab}>
+    <header className="app-header">
+      <div className="brand"><div className="brand-icon"><Box size={22} strokeWidth={1.9} /></div>
+        <div><strong>Arm Station</strong></div>
+      </div>
+      <Tabs.List className="primary-tabs" aria-label="Station tabs">
+        <Tabs.Trigger value="dh"><Settings2 size={16} /> DH Configuration</Tabs.Trigger>
+        <Tabs.Trigger value="teach"><Waypoints size={16} /> Teach &amp; Repeat</Tabs.Trigger>
+      </Tabs.List>
+      <div className="header-status">
+        <div className="websocket" title="WebSocket connection"><Radio size={14} /><span className={'status-dot ' + (online ? 'green' : '')} /><span>{online ? 'WS online' : 'WS offline'}</span></div>
+        <Button className="connection-button" onClick={() => setConnection(true)} disabled={!state} aria-label="Robot connection">
+          <span className={'status-dot ' + (state?.connected ? 'orange' : '')} />
+          {state?.mode === 'hardware' ? state.port || 'Arduino' : 'Simulation'}<Plug size={14} />
+        </Button>
+      </div>
+    </header>
+    {state ? <main className="workspace">
+      <div className="workspace-heading">
+        <h1>{teaching ? 'Teach & Repeat' : 'DH Configuration'}</h1>
+        <div className="workspace-details"><CircuitBoard size={16} /><span>5-DOF arm</span><span className="heading-divider" /><span>Arduino Mega 2560</span></div>
+      </div>
+      {showBanner && <div className="status-banner" role="alert">
+        <AlertTriangle size={16} /><span>{banner}</span><Button variant="ghost" aria-label="Dismiss message" onClick={() => {
+          if (alert) useStation.setState({ alert: '' })
+          setDismissed(banner)
+        }}><X size={15} /></Button>
+      </div>}
+      <div className={'work-grid' + (teaching ? '' : ' dh-work-grid')}>
+        <div className="shared-viewport"><Viewport /></div>
+        <Tabs.Content value="teach" className="tab-body" forceMount>
+          <aside className="side-panels stack"><RobotControls /><TelemetryPanel /></aside>
+          <div className="lower-work"><TrajectoryPanel /></div>
+        </Tabs.Content>
+        <Tabs.Content value="dh" className="tab-body" forceMount>
+          <aside className="side-panels stack"><TelemetryPanel /><Matrices /></aside>
+          <div className="lower-work"><ConfigurationPanel /></div>
+        </Tabs.Content>
+      </div>
+      <footer className="workspace-footer">
+        <span><Activity size={14} /> {state.mode === 'simulation' ? 'Simulation' : 'Commanded state · no position feedback'}</span>
+        <span>{state.connected ? 'Robot session connected' : 'Robot session disconnected'} <span className="footer-divider">·</span> {state.enabled ? 'Motion enabled' : 'Motion disabled'}</span>
+      </footer>
+    </main> : <main className="startup"><span className="status-dot orange" /><p>Connecting to the local station…</p></main>}
+    {connection && state && <ConnectionDialog close={() => setConnection(false)} />}
+  </Tabs.Root>
+}
+
+createRoot(document.getElementById('root')!).render(<StationApp />)

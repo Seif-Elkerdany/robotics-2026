@@ -1,38 +1,113 @@
-# robotics_shrouq: 5-DOF arm that draws
+# Robotics 2026 Drawing Arm
 
-A 3D-printed 5-DOF robot arm (Lampatronics kit, HowToMechatronics design: 3x MG995 + 3x MG90S) driven by an Arduino Mega 2560 through a PCA9685 servo board, with a pen glued to the gripper to draw shapes on paper.
+A 3D-printed five-joint arm draws with a pen fixed to its gripper. The Lampatronics kit uses an Arduino Mega 2560 and a PCA9685 servo board. The repository includes a 3D control station, NumPy shape planning, Windows keyboard teaching, Arduino firmware, and calibration tools.
+
+## Arm Station
+
+Arm Station is a local digital twin with two views. **DH Configuration** edits
+the working geometry and calibration and displays homogeneous transforms.
+**Teach & Repeat** provides joint and Cartesian jogging, TCP telemetry,
+waypoints, and trajectory playback. Both use the same Python robot state.
+
+On Windows, install Python 3.12 and Node.js 22.12 or later (Vite also supports
+Node.js 20.19 or later on the 20.x line). Run this from the repository root.
+
+```powershell
+.\start-station.ps1 -Install
+```
+
+Open [Arm Station on localhost](http://127.0.0.1:8126/). The station starts in
+simulation with a landscape A4 sheet in the viewport. Choose **Top** in
+**Camera view** to see the sheet from above. The
+[A4 walkthrough](docs/STATION.md#simulate-contact-with-a4-paper) includes
+example poses for checking contact and lift. Later launches can use
+`.\start-station.ps1`.
 
 ## Documents
 
 | File | What's in it |
 |---|---|
-| [CONTEXT.md](CONTEXT.md) | **Start here.** Current state: wiring, every joint's channel / direction / limits, calibration, firmware commands, tools, known problems, next steps |
-| [KEYBOARD_CONTROL.md](KEYBOARD_CONTROL.md) | How to steer the arm with the keyboard, register points and play trajectories (`teach.py`) |
-| [HISTORY.md](HISTORY.md) | Everything that was done, run and tried, with results and lessons |
+| [Arm Station](docs/STATION.md) | Setup, A4 simulation, DH editor, jogging, playback, API, storage, and tests |
+| [Drawing and kinematics](docs/DRAWING.md) | Standard DH, servo references, batched shape plans, and pen calibration |
+| [Hardware and firmware](docs/CONTEXT.md) | Wiring, joint limits, power, upload, serial protocol, diagnostics, and calibration status |
+| [Keyboard teaching](docs/KEYBOARD_CONTROL.md) | Terminal steering, waypoint recording, replay, and stop behavior |
+| [Project history](docs/HISTORY.md) | Physical test results, development milestones, and known calibration discrepancies |
 
 ## Layout
 
-| Path | Contents |
+| Folder | Responsibility |
 |---|---|
-| `arm_draw/arm_draw.ino` | Arduino sketch (serial command protocol, limits, weight guard, smooth moves) |
-| `teach.py` | keyboard teach and replay |
-| `draw.py`, `kinematics.py`, `arm_geometry.json` | inverse-kinematics shape drawing (not calibrated yet) |
-| `tools/` | bridge (persistent serial connection), self-test, touch detection, calibration and test scripts |
-| `teach_points.json`, `drawing_calib.json` | saved points / calibration data |
-| `backup/` | the original, broken sketch |
+| [robotics_arm/planning/](robotics_arm/planning/) | Kinematics, multi-shape planning, and taught trajectories |
+| [robotics_arm/control/](robotics_arm/control/) | Serial and TCP communication, bridge, and command playback |
+| [robotics_arm/cli/](robotics_arm/cli/) | Drawing, keyboard teaching, and serial console commands |
+| [robotics_arm/station/](robotics_arm/station/) | FastAPI WebSocket server, station state, simulation, and USB adapter |
+| [station/web/](station/web/) | React dashboard, Three.js arm and A4 viewport, and Playwright suite |
+| [firmware/](firmware/) | Arduino arm driver and I2C probe |
+| [config/](config/) | Arm dimensions, joint references, and limits used for drawing |
+| [data/](data/) | Calibration results, legacy teach points, and local station saves |
+| [tools/calibration/](tools/calibration/) | Pen contact and radial calibration |
+| [tools/diagnostics/](tools/diagnostics/) | Serial self-test, power checks, and joint diagnostics |
+| [tests/station/](tests/station/) | Python station, kinematics, persistence, and protocol tests |
+| [docs/](docs/) | Project guides and development history |
 
-## Quick start (Windows)
+Python commands run from the repository root. The top-level scripts and the
+original commands under `tools/` are also available as launchers.
+
+## Hardware and terminal setup
+
+Read the [start-up procedure](docs/CONTEXT.md#start-up-and-shut-down-pen-glued)
+before opening the serial port or uploading firmware. Support the arm during
+reset or release and leave the glued gripper servo off. The station's
+**Arduino Mega** mode opens USB directly. The terminal tools can share a
+persistent serial session through the TCP bridge. Use one serial client at a
+time.
 
 ```powershell
-python -m venv venv
-.\venv\Scripts\pip install -r requirements.txt
-# Arduino library: "Adafruit PWM Servo Driver Library" (Library Manager, or arduino-cli lib install)
-# upload the sketch (the arm goes limp: support it)
-& "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe" compile --fqbn arduino:avr:mega -u -p COM5 arm_draw
-.\venv\Scripts\python.exe tools\selftest_nomotion.py COM5
-# keep one connection open, then steer
-.\venv\Scripts\python.exe tools\arm_bridge.py COM5
-.\venv\Scripts\python.exe teach.py
+py -3.12 -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Read the start-up procedure in [CONTEXT.md](CONTEXT.md#start-up-and-shut-down-pen-glued) first: the gripper must never be switched on while the pen is glued, and the arm goes limp whenever the board resets.
+The station installer already installs these Python dependencies. The
+[firmware guide](docs/CONTEXT.md#firmware-firmwarearm_drawarm_drawino)
+contains the Arduino library, upload, and no-motion self-test commands.
+
+## Shape planning
+
+Plan a 6 cm line across the paper without connecting to the arm.
+
+```powershell
+.\venv\Scripts\python.exe draw.py --dry --offset -1.5 0 line 0 -3 0 3
+```
+
+To plan a square, triangle, circle, and rectangle on the same page, repeat
+`--shape SHAPE DX DY PARAMS` in drawing order.
+
+```powershell
+.\venv\Scripts\python.exe draw.py --dry --offset -1.9 0 --shape square 0 -3 1 --shape triangle 0 -1 1 --shape circle 0 1 0.5 --shape rect 0 3 1.2 0.8
+```
+
+Each shape's `DX DY` is relative to the whole drawing's offset. All distances
+are in cm. Square and triangle take a side length, circle takes a radius, and
+rectangle takes width and height. The planner includes pen-up waypoints
+between shapes.
+
+NumPy samples the path and solves the waypoint angles and speeds before the
+first move. Live mode (omit `--dry`) sends the plan through the running
+bridge one command at a time and waits for each firmware reply. Start with the
+[pen setup procedure](docs/CONTEXT.md#start-up-and-shut-down-pen-glued) and verify the
+[pen-height calibration](docs/DRAWING.md#rechecking-physical-calibration)
+before drawing on paper. Physical teach-and-replay has been tested. The
+generated drawing paths and station contact display have been checked in
+software, and physical pen lift and contact calibration are still open.
+
+## Edit the DH measurements
+
+The drawing planner reads the five standard DH rows from
+[config/arm_geometry.json](config/arm_geometry.json). Edit the row's `a_cm`
+and `d_cm` values using its measurement notes. Update `dh.tool_length_cm`
+when the distance from frame 5 to the pen tip changes. The
+[DH measurement guide](docs/DRAWING.md#dh-table-and-pivot-measurements)
+lists the values, servo references, and measurement points. Run
+`.\venv\Scripts\python.exe kinematics.py` to check the model without connecting
+to the arm. **Save** in Arm Station writes a local override. The drawing CLI
+reads the baseline JSON.

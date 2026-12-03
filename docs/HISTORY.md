@@ -1,6 +1,9 @@
-# History: everything done, run and tried
+# Project history
 
-A chronological record of the first working session (2026-12-02), done with an AI assistant driving the arm through the Arduino while the user watched and held it. Each step lists what was done, what was run, what happened, and what we learned. The current state is in [CONTEXT.md](CONTEXT.md).
+The first 16 entries describe the hardware session on 2026-12-02. They retain
+historical file names where relevant. The later entries describe the DH model,
+repository layout, and station work. See [hardware and firmware](CONTEXT.md)
+and [Arm Station](STATION.md) for current procedures.
 
 ## 1. Setup and first look
 
@@ -8,7 +11,7 @@ A chronological record of the first working session (2026-12-02), done with an A
 - `arduino-cli board list` -> **Arduino Mega 2560 on COM5** (other COM ports were Bluetooth). Core `arduino:avr 1.8.7` was installed.
 - **Arm specs** from the product page (needed a real browser; a plain fetch returned only the title): kit contents 3x MG995 + 3x MG90S, 3D printed parts, screws, link to the HowToMechatronics design. So the arm has **6 servos** (5 joints + gripper).
 - **Installed**: Adafruit PWM Servo Driver Library 3.0.3 (+ BusIO 1.17.4) via `arduino-cli lib install`; `pyserial 3.5` into the existing `venv`.
-- **The original sketch was broken**: a chat paste put the whole program in the file twice with Markdown ` ```cpp ` fences in the middle, so it couldn't compile. It also drove only 5 servos, snapped every servo to 90 deg at full speed on start-up, read bad numbers (`abc`) as 0 deg, silently clamped out-of-range angles, moved joints at independent speeds, and had an unbounded input buffer. Kept as `backup/arm_draw_original.ino`.
+- **The original sketch was broken**: a chat paste put the whole program in the file twice with Markdown ` ```cpp ` fences in the middle, so it couldn't compile. It also drove only 5 servos, snapped every servo to 90 deg at full speed on start-up, read bad numbers (`abc`) as 0 deg, silently clamped out-of-range angles, moved joints at independent speeds, and had an unbounded input buffer. The original is available via `git show 699b16c:backup/arm_draw_original.ino`.
 
 ## 2. Read-only probe of the PCA9685
 
@@ -112,18 +115,55 @@ A chronological record of the first working session (2026-12-02), done with an A
 - User feedback: moves lagged and some keys "worked only once". Causes: steering used the slow trajectory speed with easing, held keys queued up, the tilt was at its 135 max and the shoulder at its 120 min, and `t` with one point just went back to that point. Fixed: fixed 15 deg/s steering, held keys merged into one move, `limit: <joint>` shown, `t` needs 2+ points.
 - The user then played **9 trajectories** through registered points; every move was accepted, no errors.
 
+## 17. Standard DH and batched drawings
+
+- Adopted the five standard DH rows with a separate pen transform and recorded
+  the measured and estimated values in [arm_geometry.json](../config/arm_geometry.json).
+  The drawing guide records where to remeasure each row.
+- Added NumPy batch sampling and inverse kinematics for one or several shapes.
+  A plan can contain a square, triangle, circle, and rectangle with raised
+  transfers. The bridge sends the resulting servo commands in order.
+- Grouped planning, control, CLI, firmware, calibration, and diagnostics by
+  function. The existing root commands and original tool paths serve as
+  compatibility launchers.
+
+## 18. Arm Station and A4 contact
+
+- Added a local FastAPI and WebSocket station with shared pose state, a
+  five-joint URDF and 3D viewport, DH editing, joint and Cartesian jogging,
+  waypoint recording, and trajectory playback.
+- Added a landscape A4 sheet at the modeled ground plane. In the viewport,
+  the sheet and tip marker distinguish above, touching, below, and outside.
+  The top camera centers on the sheet.
+- Added a direct USB adapter for the existing Arduino firmware protocol.
+  Hardware tests for the station use mocked replies. The physical calibration
+  discrepancies from section 15 are still open.
+
+## 19. Repository cleanup and verification
+
+- Removed a simulation adapter with empty motion behavior. The station session
+  now tracks simulation connection state directly. Consolidated common serial
+  helpers, and removed unused web and shell definitions.
+- Removed the duplicate archived sketch and staging files. The archived
+  sketch remains available at the Git revision linked in section 1.
+- Verified 9 Python tests and 7 Playwright tests, the frontend build, batched
+  shape dry runs, and offline trajectory planning. The browser tests cover all
+  four A4 states and compare the rendered URDF joint poses with Python.
+
 ## Commands used
 
+Commands below use the current repository paths.
+
 ```powershell
-# compile + upload (stop arm_bridge.py first; the arm goes limp)
-& "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe" compile --fqbn arduino:avr:mega -u -p COM5 arm_draw
+# compile + upload (stop the bridge first, since the arm goes limp)
+& "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe" compile --fqbn arduino:avr:mega -u -p COM5 .\firmware\arm_draw
 # firmware self-test, no motion
-.\venv\Scripts\python.exe tools\selftest_nomotion.py COM5
+.\venv\Scripts\python.exe -m tools.diagnostics.selftest_nomotion COM5
 # persistent connection, then commands through it
-.\venv\Scripts\python.exe tools\arm_bridge.py COM5
-.\venv\Scripts\python.exe tools\arm_send.py "P" "B" "T"
+.\venv\Scripts\python.exe -m robotics_arm.control.bridge COM5
+.\venv\Scripts\python.exe -m robotics_arm.cli.send "P" "B" "T"
 # touch detection from a free pose (elbow +0.5, tilt +0.5 per step)
-.\venv\Scripts\python.exe tools\pen_touch.py 0.5 0.5 150
+.\venv\Scripts\python.exe -m tools.calibration.pen_touch 0.5 0.5 150
 # keyboard teach / replay
 .\venv\Scripts\python.exe teach.py --load
 # plan a shape without moving

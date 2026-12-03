@@ -13,3 +13,11 @@ build/
 .idea/
 Thumbs.db
 desktop.ini
+
+# Local control station
+node_modules/
+station/web/dist/
+station/web/test-results/
+station/web/playwright-report/
+data/station/
+.pytest_cache/
